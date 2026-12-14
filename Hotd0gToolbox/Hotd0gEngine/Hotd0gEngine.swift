@@ -50,17 +50,41 @@ final class Hotd0gEngine {
 
     @discardableResult
     func initializeEngine() -> Result<String, AppError> {
-        var nsError: NSError?
-        let ok = Hotd0gExploitShim.initializeAccess(withError: &nsError)
+        let selWithError = NSSelectorFromString("initializeAccessWithError:")
+        let selNoArgs = NSSelectorFromString("initializeAccess")
+
+        var ok = false
+        var errorDetail = "Неизвестная ошибка инициализации"
+
+        if Hotd0gExploitShim.responds(to: selWithError) {
+            var nsError: NSError?
+            let imp = Hotd0gExploitShim.method(for: selWithError)
+            typealias FnWithError = @convention(c) (AnyClass, Selector, AutoreleasingUnsafeMutablePointer<NSError?>?) -> ObjCBool
+            let fn = unsafeBitCast(imp, to: FnWithError.self)
+            ok = fn(Hotd0gExploitShim.self, selWithError, &nsError).boolValue
+            if let desc = nsError?.localizedDescription {
+                errorDetail = desc
+            }
+        } else if Hotd0gExploitShim.responds(to: selNoArgs) {
+            let imp = Hotd0gExploitShim.method(for: selNoArgs)
+            typealias FnNoArgs = @convention(c) (AnyClass, Selector) -> ObjCBool
+            let fn = unsafeBitCast(imp, to: FnNoArgs.self)
+            ok = fn(Hotd0gExploitShim.self, selNoArgs).boolValue
+            if !ok {
+                errorDetail = "initializeAccess вернул false"
+            }
+        } else {
+            errorDetail = "Метод initializeAccess не найден в Hotd0gExploitShim"
+        }
+
         isExploitActive = ok
 
         if ok {
             lastInitializationMessage = "Hotd0g активирован на \(osVersionString)"
             return .success(lastInitializationMessage)
         } else {
-            let detail = nsError?.localizedDescription ?? "Неизвестная ошибка инициализации"
-            lastInitializationMessage = "Безопасный режим: \(detail)"
-            return .failure(.exploitUnavailable(reason: detail))
+            lastInitializationMessage = "Безопасный режим: \(errorDetail)"
+            return .failure(.exploitUnavailable(reason: errorDetail))
         }
     }
 
