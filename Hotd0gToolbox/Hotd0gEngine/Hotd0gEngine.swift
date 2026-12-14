@@ -132,4 +132,42 @@ final class Hotd0gEngine {
             warnings: warnings
         )
     }
+
+    func configureLogger(_ onLine: @escaping (String) -> Void) {
+    Hotd0gExploitShim.setLogHandler { line in
+        DispatchQueue.main.async {
+            onLine(line)
+        }
+    }
+}
+
+func connectHotd0g() -> [String: Any] {
+    let info = (Hotd0gExploitShim.connect() as? [String: Any]) ?? [:]
+    let hasError = info["error"] != nil
+    isExploitActive = Hotd0gExploitShim.isHotd0gSymbolAvailable() && !hasError
+    lastInitializationMessage = hasError
+        ? "hd_connect: \(info["error"] ?? "ошибка")"
+        : "hd_connect выполнен (\(osVersionString))"
+    return info
+}
+
+func grantAccess(path: String, route: Hotd0gGrantRoute) -> [String: Any] {
+    (Hotd0gExploitShim.grantAccess(forPath: path, route: route) as? [String: Any]) ?? [:]
+}
+
+func inspectPath(_ path: String) -> [String: Any] {
+    (Hotd0gExploitShim.status(forPath: path) as? [String: Any]) ?? [:]
+}
+
+func listHotd0gPath(_ path: String) -> [String: Any] {
+    (Hotd0gExploitShim.listDirectory(atPath: path) as? [String: Any]) ?? [:]
+}
+
+func readHotd0gFile(_ path: String, offset: UInt64 = 0, maxBytes: UInt64 = 65536) -> [String: Any] {
+    (Hotd0gExploitShim.readFile(atPath: path, offset: offset, maxBytes: maxBytes) as? [String: Any]) ?? [:]
+}
+
+func fetchIdentity() -> [String: Any] {
+    (Hotd0gExploitShim.identity() as? [String: Any]) ?? [:]
+}
 }
