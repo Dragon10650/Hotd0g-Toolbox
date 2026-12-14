@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 struct GestaltEntry: Identifiable, Codable, Equatable {
     let key: String
