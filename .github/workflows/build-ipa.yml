@@ -1,0 +1,45 @@
+name: Build Hotd0gToolbox IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ "main" ]
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode Project
+        run: xcodegen generate
+
+      - name: Build xcarchive
+        run: |
+          xcodebuild archive \
+            -project Hotd0gToolbox.xcodeproj \
+            -scheme Hotd0gToolbox \
+            -sdk iphoneos \
+            -configuration Release \
+            -archivePath "$RUNNER_TEMP/Hotd0gToolbox.xcarchive" \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Package Unsigned IPA
+        run: |
+          mkdir -p "$RUNNER_TEMP/ipa_out/Payload"
+          cp -R "$RUNNER_TEMP/Hotd0gToolbox.xcarchive/Products/Applications/Hotd0gToolbox.app" "$RUNNER_TEMP/ipa_out/Payload/"
+          (cd "$RUNNER_TEMP/ipa_out" && zip -r "$GITHUB_WORKSPACE/Hotd0gToolbox-unsigned.ipa" Payload)
+
+      - name: Upload IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hotd0gToolbox-ipa
+          path: Hotd0gToolbox-unsigned.ipa
