@@ -50,67 +50,25 @@ final class Hotd0gEngine {
 
     @discardableResult
     func initializeEngine() -> Result<String, AppError> {
-        let selWithError = NSSelectorFromString("initializeAccessWithError:")
-        let selNoArgs = NSSelectorFromString("initializeAccess")
-
-        var ok = false
-        var errorDetail = "Неизвестная ошибка инициализации"
-
-        if Hotd0gExploitShim.responds(to: selWithError) {
-            var nsError: NSError?
-            let imp = Hotd0gExploitShim.method(for: selWithError)
-            typealias FnWithError = @convention(c) (AnyClass, Selector, AutoreleasingUnsafeMutablePointer<NSError?>?) -> ObjCBool
-            let fn = unsafeBitCast(imp, to: FnWithError.self)
-            ok = fn(Hotd0gExploitShim.self, selWithError, &nsError).boolValue
-            if let desc = nsError?.localizedDescription {
-                errorDetail = desc
-            }
-        } else if Hotd0gExploitShim.responds(to: selNoArgs) {
-            let imp = Hotd0gExploitShim.method(for: selNoArgs)
-            typealias FnNoArgs = @convention(c) (AnyClass, Selector) -> ObjCBool
-            let fn = unsafeBitCast(imp, to: FnNoArgs.self)
-            ok = fn(Hotd0gExploitShim.self, selNoArgs).boolValue
-            if !ok {
-                errorDetail = "initializeAccess вернул false"
-            }
-        } else {
-            errorDetail = "Метод initializeAccess не найден в Hotd0gExploitShim"
+        guard Hotd0gExploitShim.isHotd0gSymbolAvailable() else {
+            isExploitActive = false
+            let detail = "Символы hd_connect / hd_grant не слинкованы. Проверьте Hotd0gShim.m в Hotd0gEngine/Upstream."
+            lastInitializationMessage = "Безопасный режим: \(detail)"
+            return .failure(.exploitUnavailable(reason: detail))
         }
 
-        isExploitActive = ok
-
-        if ok {
-            lastInitializationMessage = "Hotd0g активирован на \(osVersionString)"
-            return .success(lastInitializationMessage)
-        } else {
-            lastInitializationMessage = "Безопасный режим: \(errorDetail)"
-            return .failure(.exploitUnavailable(reason: errorDetail))
+        let info = connectHotd0g()
+        if let err = info["error"] as? String, !err.isEmpty {
+            isExploitActive = false
+            lastInitializationMessage = "Безопасный режим: hd_connect вернул ошибку (\(err))"
+            return .failure(.exploitUnavailable(reason: err))
         }
+
+        isExploitActive = true
+        lastInitializationMessage = "Hotd0g готов (\(osVersionString))"
+        return .success(lastInitializationMessage)
     }
-
-    func candidateDirectories() -> [Hotd0gDirectoryAccess] {
-        let fm = FileManager.default
-        let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first?.path ?? ""
-        let lib = fm.urls(for: .libraryDirectory, in: .userDomainMask).first?.path ?? ""
-        let tmp = NSTemporaryDirectory()
-
-        let targets: [(String, String)] = [
-            ("App Documents", docs),
-            ("App Library", lib),
-            ("App Temp", tmp),
-            ("Mobile Root (/private/var/mobile)", "/private/var/mobile"),
-            ("Mobile Containers", "/private/var/mobile/Containers/Data/Application"),
-            ("Mobile Library", "/private/var/mobile/Library"),
-            ("PosterBoard Container", "/private/var/mobile/Containers/Data/Application")
-        ]
-
-        return targets.map { title, path in
-            let r = Hotd0gExploitShim.canAccessDirectoryPath(path, writable: false)
-            let w = Hotd0gExploitShim.canAccessDirectoryPath(path, writable: true)
-            return Hotd0gDirectoryAccess(title: title, path: path, canRead: r, canWrite: w)
-        }
-    }
-
+    
     func generateCompatibilityReport() -> CompatibilityReport {
         var warnings: [String] = []
         let major = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
