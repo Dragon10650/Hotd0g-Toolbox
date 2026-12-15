@@ -525,6 +525,10 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
             self?.editFile(item)
         })
 
+        sheet.addAction(UIAlertAction(title: "Удалить файл", style: .destructive) { [weak self] _ in
+            self?.confirmDeleteFile(item)
+        })
+
         sheet.addAction(UIAlertAction(title: "Отмена", style: .cancel))
 
         if let pop = sheet.popoverPresentationController {
@@ -532,6 +536,39 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
             pop.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
         }
         present(sheet, animated: true)
+    }
+
+    private func confirmDeleteFile(_ item: Hotd0gEntryItem) {
+        let alert = UIAlertController(
+            title: "Удалить файл?",
+            message: "Перед удалением будет сохранён бэкап в Hotd0gBackups:\n\(item.path)",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "Удалить", style: .destructive) { [weak self] _ in
+            self?.deleteFile(item)
+        })
+        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel))
+        present(alert, animated: true)
+    }
+
+    private func deleteFile(_ item: Hotd0gEntryItem) {
+        if let loaded = loadFileDataViaHotd0g(item: item, maxBytes: 1_048_576), !loaded.data.isEmpty {
+            saveBackupToDocuments(fileName: item.name, data: loaded.data)
+        }
+
+        do {
+            try FileManager.default.removeItem(atPath: item.path)
+            showBackupResultAlert(
+                title: "Файл удалён",
+                message: "Удалён:\n\(item.path)\nРезервная копия сохранена в Hotd0gBackups."
+            )
+            reloadDirectory(attemptAutoGrant: false)
+        } catch {
+            showBackupResultAlert(
+                title: "Ошибка удаления",
+                message: "Не удалось удалить файл:\n\(error.localizedDescription)"
+            )
+        }
     }
 
     private func loadFileDataViaHotd0g(item: Hotd0gEntryItem, maxBytes: UInt64) -> (data: Data, totalSize: Int64)? {
