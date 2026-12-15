@@ -57,6 +57,29 @@ final class Hotd0gEngine {
             return .failure(.exploitUnavailable(reason: detail))
         }
 
+        func candidateDirectories() -> [Hotd0gDirectoryAccess] {
+        let fm = FileManager.default
+        let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first?.path ?? ""
+        let lib = fm.urls(for: .libraryDirectory, in: .userDomainMask).first?.path ?? ""
+        let tmp = NSTemporaryDirectory()
+
+        let targets: [(String, String)] = [
+            ("App Documents", docs),
+            ("App Library", lib),
+            ("App Temp", tmp),
+            ("Mobile Root (/private/var/mobile)", "/private/var/mobile"),
+            ("Mobile Containers", "/private/var/mobile/Containers/Data/Application"),
+            ("Mobile Library", "/private/var/mobile/Library"),
+            ("PosterBoard Container", "/private/var/mobile/Containers/Data/Application")
+        ]
+
+        return targets.map { title, path in
+            let r = Hotd0gExploitShim.canAccessDirectoryPath(path, writable: false)
+            let w = Hotd0gExploitShim.canAccessDirectoryPath(path, writable: true)
+            return Hotd0gDirectoryAccess(title: title, path: path, canRead: r, canWrite: w)
+        }
+    }
+
         let info = connectHotd0g()
         if let err = info["error"] as? String, !err.isEmpty {
             isExploitActive = false
