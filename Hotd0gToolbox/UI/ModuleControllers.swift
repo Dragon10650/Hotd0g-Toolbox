@@ -284,35 +284,7 @@ final class PreferencesEditorViewController: UIViewController {
     }
 }
 
-final class FileManagerBrowserViewController: UIViewController {
-    private let initialPath: String
-
-    init(initialPath: String) {
-        self.initialPath = initialPath
-        super.init(nibName: nil, bundle: nil)
-    }
-
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        title = "File Manager"
-        let entries = (try? FileSystemService.shared.listDirectory(at: initialPath)) ?? []
-        let lines = entries.map { e in
-            let kind = e.isDirectory ? "[DIR]" : "[FILE]"
-            return "\(kind) \(e.name) (\(e.size) B)"
-        }
-        let body = """
-        Каталог: \(initialPath)
-        Элементов: \(entries.count)
-
-        \(lines.isEmpty ? "Каталог пуст или недоступен." : lines.joined(separator: "\n"))
-        """
-        attachSingleTextView(makeStyledTextView(text: body), to: view)
-    }
-    private struct Hotd0gEntryItem {
+private struct Hotd0gEntryItem {
     let name: String
     let path: String
     let isDir: Bool
@@ -540,7 +512,6 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
             previewFile(item)
         }
     }
-}
 }
 
 final class AppDataManagerViewController: UIViewController {
