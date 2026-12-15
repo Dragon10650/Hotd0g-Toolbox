@@ -12,16 +12,8 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         let window = UIWindow(windowScene: windowScene)
         window.overrideUserInterfaceStyle = .dark
 
-        let nav = UINavigationController(rootViewController: DashboardViewController())
-        let appearance = UINavigationBarAppearance()
-        appearance.configureWithOpaqueBackground()
-        appearance.backgroundColor = ToolboxTheme.background
-        appearance.titleTextAttributes = [.foregroundColor: ToolboxTheme.textPrimary]
-        nav.navigationBar.standardAppearance = appearance
-        nav.navigationBar.scrollEdgeAppearance = appearance
-        nav.navigationBar.tintColor = ToolboxTheme.accentOrange
-
-        window.rootViewController = nav
+        let tabBarController = MainTabBarController()
+        window.rootViewController = tabBarController
         self.window = window
         window.makeKeyAndVisible()
     }
