@@ -312,6 +312,235 @@ final class FileManagerBrowserViewController: UIViewController {
         """
         attachSingleTextView(makeStyledTextView(text: body), to: view)
     }
+    private struct Hotd0gEntryItem {
+    let name: String
+    let path: String
+    let isDir: Bool
+    let size: Int64
+    let modeString: String
+    let readable: Bool
+    let writable: Bool
+}
+
+final class FileManagerBrowserViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
+    private let currentPath: String
+    private var entries: [Hotd0gEntryItem] = []
+    private var statusBannerText: String = "Загрузка..."
+
+    private let tableView = UITableView(frame: .zero, style: .plain)
+    private let statusLabel = UILabel()
+
+    init(initialPath: String = "/private/var/mobile/Media/DCIM") {
+        self.currentPath = initialPath
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) {
+        self.currentPath = "/private/var/mobile/Media/DCIM"
+        super.init(coder: coder)
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = (currentPath as NSString).lastPathComponent.isEmpty ? currentPath : (currentPath as NSString).lastPathComponent
+        view.backgroundColor = .black
+
+        navigationItem.rightBarButtonItems = [
+            UIBarButtonItem(barButtonSystemItem: .refresh, target: self, action: #selector(onRefreshTapped)),
+            UIBarButtonItem(title: "Путь", style: .plain, target: self, action: #selector(onChangePathTapped))
+        ]
+
+        statusLabel.translatesAutoresizingMaskIntoConstraints = false
+        statusLabel.font = .monospacedSystemFont(ofSize: 12, weight: .medium)
+        statusLabel.textColor = .systemGreen
+        statusLabel.backgroundColor = UIColor(white: 0.1, alpha: 1)
+        statusLabel.numberOfLines = 2
+        statusLabel.textAlignment = .left
+
+        tableView.translatesAutoresizingMaskIntoConstraints = false
+        tableView.backgroundColor = .black
+        tableView.separatorColor = UIColor(white: 0.2, alpha: 1)
+        tableView.dataSource = self
+        tableView.delegate = self
+        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "EntryCell")
+
+        view.addSubview(statusLabel)
+        view.addSubview(tableView)
+
+        let guide = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            statusLabel.topAnchor.constraint(equalTo: guide.topAnchor, constant: 6),
+            statusLabel.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 12),
+            statusLabel.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -12),
+
+            tableView.topAnchor.constraint(equalTo: statusLabel.bottomAnchor, constant: 6),
+            tableView.leadingAnchor.constraint(equalTo: guide.leadingAnchor),
+            tableView.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
+            tableView.bottomAnchor.constraint(equalTo: guide.bottomAnchor)
+        ])
+
+        reloadDirectory(attemptAutoGrant: true)
+    }
+
+    @objc private func onRefreshTapped() {
+        reloadDirectory(attemptAutoGrant: true)
+    }
+
+    @objc private func onChangePathTapped() {
+        let alert = UIAlertController(title: "Открыть путь", message: currentPath, preferredStyle: .alert)
+        alert.addTextField { tf in
+            tf.text = self.currentPath
+            tf.autocapitalizationType = .none
+            tf.autocorrectionType = .no
+        }
+        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Открыть", style: .default) { [weak self] _ in
+            guard let self = self,
+                  let text = alert.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !text.isEmpty else { return }
+            let nextVC = FileManagerBrowserViewController(initialPath: text)
+            self.navigationController?.pushViewController(nextVC, animated: true)
+        })
+        present(alert, animated: true)
+    }
+
+    private func reloadDirectory(attemptAutoGrant: Bool) {
+        let st = Hotd0gEngine.shared.inspectPath(currentPath)
+        let listable = (st["listable"] as? NSNumber)?.intValue ?? 0
+        let readable = (st["readable"] as? NSNumber)?.intValue ?? 0
+
+        if attemptAutoGrant && (listable == 0 || readable == 0) {
+            if currentPath.hasPrefix("/private/var/mobile/Media") || currentPath.hasPrefix("/var/mobile/Media") {
+                _ = Hotd0gEngine.shared.grantAccess(path: currentPath, route: .photosProvider)
+            } else if currentPath.contains("Mobile Documents") {
+                _ = Hotd0gEngine.shared.grantAccess(path: currentPath, route: .bookmark)
+            }
+        }
+
+        let res = Hotd0gEngine.shared.listHotd0gPath(currentPath)
+        let ok = (res["ok"] as? NSNumber)?.intValue ?? 0
+        let errnoVal = (res["errnoValue"] as? NSNumber)?.intValue ?? 0
+        let rawEntries = res["entries"] as? [[String: Any]] ?? []
+
+        let parsed: [Hotd0gEntryItem] = rawEntries.compactMap { dict in
+            let name = (dict["name"] as? String) ?? ""
+            let path: String
+            if let p = dict["path"] as? String, !p.isEmpty {
+                path = p
+            } else if !name.isEmpty {
+                path = (currentPath as NSString).appendingPathComponent(name)
+            } else {
+                return nil
+            }
+            let displayName = name.isEmpty ? ((path as NSString).lastPathComponent) : name
+            let isDir = ((dict["isDir"] as? NSNumber)?.intValue ?? 0) != 0
+            let size = (dict["size"] as? NSNumber)?.int64Value ?? 0
+            let modeStr = (dict["modeString"] as? String) ?? (isDir ? "dir" : "file")
+            let r = ((dict["readable"] as? NSNumber)?.intValue ?? 1) != 0
+            let w = ((dict["writable"] as? NSNumber)?.intValue ?? 0) != 0
+            return Hotd0gEntryItem(
+                name: displayName,
+                path: path,
+                isDir: isDir,
+                size: size,
+                modeString: modeStr,
+                readable: r,
+                writable: w
+            )
+        }
+
+        entries = parsed.sorted { lhs, rhs in
+            if lhs.isDir != rhs.isDir { return lhs.isDir && !rhs.isDir }
+            return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+        }
+
+        if ok == 1 {
+            statusBannerText = "hd_list ok=1 | \(entries.count) эл. | \(currentPath)"
+            statusLabel.textColor = .systemGreen
+        } else {
+            let errText = (res["error"] as? String) ?? "errno=\(errnoVal)"
+            statusBannerText = "hd_list ok=0 (\(errText)) | \(currentPath)"
+            statusLabel.textColor = .systemOrange
+        }
+        statusLabel.text = statusBannerText
+        tableView.reloadData()
+    }
+
+    private func previewFile(_ item: Hotd0gEntryItem) {
+        let res = Hotd0gEngine.shared.readHotd0gFile(item.path, offset: 0, maxBytes: 4096)
+        let ok = (res["ok"] as? NSNumber)?.intValue ?? 0
+        let errnoVal = (res["errnoValue"] as? NSNumber)?.intValue ?? 0
+        let totalSize = (res["size"] as? NSNumber)?.int64Value ?? item.size
+
+        let previewBody: String
+        if ok == 1 {
+            if let data = res["data"] as? Data {
+                if let utf8 = String(data: data, encoding: .utf8),
+                   !utf8.contains("\0") {
+                    previewBody = utf8
+                } else {
+                    let prefixBytes = data.prefix(256).map { String(format: "%02x", $0) }.joined(separator: " ")
+                    let ascii = String(bytes: data.prefix(256).map { ($0 >= 32 && $0 < 127) ? $0 : 46 }, encoding: .ascii) ?? ""
+                    previewBody = "Размер: \(totalSize) Б (прочитано \(data.count) Б)\nASCII: \(ascii)\nHEX: \(prefixBytes)"
+                }
+            } else if let str = res["data"] as? String {
+                previewBody = str
+            } else {
+                previewBody = "\(res)"
+            }
+        } else {
+            let err = (res["error"] as? String) ?? "errno=\(errnoVal)"
+            previewBody = "Ошибка чтения hd_read: \(err)\nОтвет: \(res)"
+        }
+
+        let alert = UIAlertController(
+            title: item.name,
+            message: String(previewBody.prefix(1500)),
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "Закрыть", style: .cancel))
+        present(alert, animated: true)
+    }
+
+    // MARK: - UITableViewDataSource
+
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        entries.count
+    }
+
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: "EntryCell", for: indexPath)
+        let item = entries[indexPath.row]
+        var config = cell.defaultContentConfiguration()
+        let prefix = item.isDir ? "[DIR] " : "[FILE] "
+        config.text = prefix + item.name
+        config.textProperties.color = item.isDir ? .systemCyan : .white
+        config.textProperties.font = .monospacedSystemFont(ofSize: 14, weight: item.isDir ? .semibold : .regular)
+
+        let rwTag = "R:\(item.readable ? "1" : "0")/W:\(item.writable ? "1" : "0")"
+        config.secondaryText = "\(item.modeString) • \(item.size) Б • \(rwTag)"
+        config.secondaryTextProperties.color = .lightGray
+        config.secondaryTextProperties.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+
+        cell.contentConfiguration = config
+        cell.backgroundColor = .black
+        cell.accessoryType = item.isDir ? .disclosureIndicator : .none
+        return cell
+    }
+
+    // MARK: - UITableViewDelegate
+
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        let item = entries[indexPath.row]
+        if item.isDir {
+            let childVC = FileManagerBrowserViewController(initialPath: item.path)
+            navigationController?.pushViewController(childVC, animated: true)
+        } else {
+            previewFile(item)
+        }
+    }
+}
 }
 
 final class AppDataManagerViewController: UIViewController {
