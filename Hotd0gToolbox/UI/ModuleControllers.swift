@@ -26,14 +26,69 @@ private func attachSingleTextView(_ textView: UITextView, to view: UIView) {
 }
 
 final class CompatibilityDetailViewController: UIViewController {
+    private var pathField: UITextField?
     private var textView: UITextView?
+    private var logLines: [String] = []
 
     override func viewDidLoad() {
         super.viewDidLoad()
         title = "Совместимость Hotd0g"
+        view.backgroundColor = .black
+
+        let field = UITextField()
+        field.translatesAutoresizingMaskIntoConstraints = false
+        field.borderStyle = .roundedRect
+        field.backgroundColor = UIColor(white: 0.14, alpha: 1)
+        field.textColor = .white
+        field.tintColor = .systemGreen
+        field.placeholder = "/private/var/mobile/Library или fid=<inode>"
+        field.autocapitalizationType = .none
+        field.autocorrectionType = .no
+        field.returnKeyType = .done
+        field.delegate = self
+        self.pathField = field
+
+        let btnStatus = makeActionButton(title: "status", action: #selector(onStatus))
+        let btnGrant = makeActionButton(title: "grant", action: #selector(onGrant))
+        let btnFid = makeActionButton(title: "fid", action: #selector(onFidGrant))
+        let btnPhotos = makeActionButton(title: "photos", action: #selector(onPhotosGrant))
+        let btnList = makeActionButton(title: "list", action: #selector(onList))
+        let btnRead = makeActionButton(title: "read", action: #selector(onRead))
+
+        let row1 = UIStackView(arrangedSubviews: [btnStatus, btnGrant, btnFid])
+        row1.axis = .horizontal
+        row1.distribution = .fillEqually
+        row1.spacing = 8
+
+        let row2 = UIStackView(arrangedSubviews: [btnPhotos, btnList, btnRead])
+        row2.axis = .horizontal
+        row2.distribution = .fillEqually
+        row2.spacing = 8
+
+        let controlsStack = UIStackView(arrangedSubviews: [field, row1, row2])
+        controlsStack.translatesAutoresizingMaskIntoConstraints = false
+        controlsStack.axis = .vertical
+        controlsStack.spacing = 8
+
         let tv = makeStyledTextView(text: "")
+        tv.translatesAutoresizingMaskIntoConstraints = false
         self.textView = tv
-        attachSingleTextView(tv, to: view)
+
+        view.addSubview(controlsStack)
+        view.addSubview(tv)
+
+        let guide = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            controlsStack.topAnchor.constraint(equalTo: guide.topAnchor, constant: 12),
+            controlsStack.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 12),
+            controlsStack.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -12),
+            field.heightAnchor.constraint(equalToConstant: 38),
+
+            tv.topAnchor.constraint(equalTo: controlsStack.bottomAnchor, constant: 10),
+            tv.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 12),
+            tv.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -12),
+            tv.bottomAnchor.constraint(equalTo: guide.bottomAnchor, constant: -12)
+        ])
 
         navigationItem.rightBarButtonItem = UIBarButtonItem(
             title: "hd_connect",
@@ -43,17 +98,90 @@ final class CompatibilityDetailViewController: UIViewController {
         )
 
         Hotd0gEngine.shared.configureLogger { [weak self] line in
-            guard let self = self, let current = self.textView?.text else { return }
-            self.textView?.text = current + "\n[LOG] \(line)"
+            guard let self = self else { return }
+            self.appendLog("[LOG] \(line)")
         }
 
         renderReport(connectInfo: nil, identityInfo: nil)
     }
 
+    private func makeActionButton(title: String, action: Selector) -> UIButton {
+        let btn = UIButton(type: .system)
+        btn.setTitle(title, for: .normal)
+        btn.setTitleColor(.white, for: .normal)
+        btn.backgroundColor = UIColor(white: 0.2, alpha: 1)
+        btn.layer.cornerRadius = 8
+        btn.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        btn.addTarget(self, action: action, for: .touchUpInside)
+        return btn
+    }
+
+    private func currentTarget() -> String {
+        let raw = (pathField?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return raw.isEmpty ? "/private/var/mobile/Library" : raw
+    }
+
+    private func appendLog(_ entry: String) {
+        logLines.append(entry)
+        if logLines.count > 80 {
+            logLines.removeFirst(logLines.count - 80)
+        }
+        renderReport(connectInfo: lastConnectInfo, identityInfo: lastIdentityInfo)
+    }
+
+    private var lastConnectInfo: [String: Any]?
+    private var lastIdentityInfo: [String: Any]?
+
     @objc private func runConnectCheck() {
+        view.endEditing(true)
         let conn = Hotd0gEngine.shared.connectHotd0g()
         let ident = Hotd0gEngine.shared.fetchIdentity()
-        renderReport(connectInfo: conn, identityInfo: ident)
+        lastConnectInfo = conn
+        lastIdentityInfo = ident
+        appendLog("hd_connect -> \(conn)")
+        appendLog("hd_identity -> \(ident)")
+    }
+
+    @objc private func onStatus() {
+        view.endEditing(true)
+        let target = currentTarget()
+        let res = Hotd0gEngine.shared.inspectPath(target)
+        appendLog("hd_status(\(target)) -> \(res)")
+    }
+
+    @objc private func onGrant() {
+        view.endEditing(true)
+        let target = currentTarget()
+        let res = Hotd0gEngine.shared.grantAccess(path: target, route: .bookmark)
+        appendLog("hd_grant(\(target)) -> \(res)")
+    }
+
+    @objc private func onFidGrant() {
+        view.endEditing(true)
+        let target = currentTarget()
+        let res = Hotd0gEngine.shared.grantAccess(path: target, route: .fileID)
+        appendLog("hd_fid_grant(\(target)) -> \(res)")
+    }
+
+    @objc private func onPhotosGrant() {
+        view.endEditing(true)
+        let target = currentTarget()
+        let res = Hotd0gEngine.shared.grantAccess(path: target, route: .photosProvider)
+        appendLog("hd_photos_grant(\(target)) -> \(res)")
+    }
+
+    @objc private func onList() {
+        view.endEditing(true)
+        let target = currentTarget()
+        let res = Hotd0gEngine.shared.listHotd0gPath(target)
+        appendLog("hd_list(\(target)) -> \(res)")
+    }
+
+    @objc private func onRead() {
+        view.endEditing(true)
+        let target = currentTarget()
+        let res = Hotd0gEngine.shared.readHotd0gFile(target, offset: 0, maxBytes: 512)
+        appendLog("hd_read(\(target)) -> \(res)")
     }
 
     private func renderReport(connectInfo: [String: Any]?, identityInfo: [String: Any]?) {
@@ -62,14 +190,13 @@ final class CompatibilityDetailViewController: UIViewController {
             "• \(d.title) [R:\(d.canRead ? "OK" : "NO") / W:\(d.canWrite ? "OK" : "NO")]\n  \(d.path)"
         }.joined(separator: "\n")
         let warnsText = report.warnings.map { "⚠ \($0)" }.joined(separator: "\n")
+        let historyText = logLines.isEmpty ? "Действия ещё не вызывались" : logLines.joined(separator: "\n")
 
-        let connText = connectInfo.map { "\($0)" } ?? "Нажмите «hd_connect» в правом верхнем углу для вызова"
+        let connText = connectInfo.map { "\($0)" } ?? "Нажмите «hd_connect» в правом верхнем углу"
         let identText = identityInfo.map { "\($0)" } ?? "Не запрашивалось"
 
         textView?.text = """
-        ОС: \(report.osVersion)
-        Архитектура: \(report.architecture)
-        Устройство: \(report.deviceModel)
+        ОС: \(report.osVersion) | \(report.architecture) | \(report.deviceModel)
         Статус движка: \(Hotd0gEngine.shared.lastInitializationMessage)
 
         hd_connect():
@@ -78,12 +205,22 @@ final class CompatibilityDetailViewController: UIViewController {
         hd_identity():
         \(identText)
 
+        Журнал вызовов:
+        \(historyText)
+
         Директории:
         \(dirsText)
 
         Ограничения и предупреждения:
         \(warnsText)
         """
+    }
+}
+
+extension CompatibilityDetailViewController: UITextFieldDelegate {
+    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+        textField.resignFirstResponder()
+        return true
     }
 }
 
