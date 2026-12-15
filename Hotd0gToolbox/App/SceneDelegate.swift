@@ -12,8 +12,9 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         let window = UIWindow(windowScene: windowScene)
         window.overrideUserInterfaceStyle = .dark
 
-        let tabBarController = MainTabBarController()
-        window.rootViewController = tabBarController
+        CyberTheme.applyGlobalAppearance()
+        let nav = UINavigationController(rootViewController: DashboardViewController())
+        window.rootViewController = nav
         self.window = window
         window.makeKeyAndVisible()
     }
