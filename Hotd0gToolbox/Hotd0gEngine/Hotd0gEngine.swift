@@ -57,7 +57,19 @@ final class Hotd0gEngine {
             return .failure(.exploitUnavailable(reason: detail))
         }
 
-        func candidateDirectories() -> [Hotd0gDirectoryAccess] {
+        let info = connectHotd0g()
+        if let err = info["error"] as? String, !err.isEmpty {
+            isExploitActive = false
+            lastInitializationMessage = "Безопасный режим: hd_connect вернул ошибку (\(err))"
+            return .failure(.exploitUnavailable(reason: err))
+        }
+
+        isExploitActive = true
+        lastInitializationMessage = "Hotd0g готов (\(osVersionString))"
+        return .success(lastInitializationMessage)
+    }
+
+    func candidateDirectories() -> [Hotd0gDirectoryAccess] {
         let fm = FileManager.default
         let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first?.path ?? ""
         let lib = fm.urls(for: .libraryDirectory, in: .userDomainMask).first?.path ?? ""
@@ -78,18 +90,6 @@ final class Hotd0gEngine {
             let w = Hotd0gExploitShim.canAccessDirectoryPath(path, writable: true)
             return Hotd0gDirectoryAccess(title: title, path: path, canRead: r, canWrite: w)
         }
-    }
-
-        let info = connectHotd0g()
-        if let err = info["error"] as? String, !err.isEmpty {
-            isExploitActive = false
-            lastInitializationMessage = "Безопасный режим: hd_connect вернул ошибку (\(err))"
-            return .failure(.exploitUnavailable(reason: err))
-        }
-
-        isExploitActive = true
-        lastInitializationMessage = "Hotd0g готов (\(osVersionString))"
-        return .success(lastInitializationMessage)
     }
     
     func generateCompatibilityReport() -> CompatibilityReport {
