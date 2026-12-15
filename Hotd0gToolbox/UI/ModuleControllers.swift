@@ -444,9 +444,12 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
         let errnoVal = (res["errnoValue"] as? NSNumber)?.intValue ?? 0
         let totalSize = (res["size"] as? NSNumber)?.int64Value ?? item.size
 
+        let rawData: Data?
         let previewBody: String
+
         if ok == 1 {
             if let data = res["data"] as? Data {
+                rawData = data
                 if let utf8 = String(data: data, encoding: .utf8),
                    !utf8.contains("\0") {
                     previewBody = utf8
@@ -456,11 +459,14 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
                     previewBody = "Размер: \(totalSize) Б (прочитано \(data.count) Б)\nASCII: \(ascii)\nHEX: \(prefixBytes)"
                 }
             } else if let str = res["data"] as? String {
+                rawData = str.data(using: .utf8)
                 previewBody = str
             } else {
+                rawData = nil
                 previewBody = "\(res)"
             }
         } else {
+            rawData = nil
             let err = (res["error"] as? String) ?? "errno=\(errnoVal)"
             previewBody = "Ошибка чтения hd_read: \(err)\nОтвет: \(res)"
         }
@@ -470,7 +476,305 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
             message: String(previewBody.prefix(1500)),
             preferredStyle: .alert
         )
+
+        if ok == 1, let dataToSave = rawData, !dataToSave.isEmpty {
+            alert.addAction(UIAlertAction(title: "Бэкап в Documents", style: .default) { [weak self] _ in
+                self?.saveBackupToDocuments(fileName: item.name, data: dataToSave)
+            })
+        }
+
         alert.addAction(UIAlertAction(title: "Закрыть", style: .cancel))
+        present(alert, animated: true)
+    }
+
+    // MARK: - File Actions Menu
+
+    private func showActionsForFile(_ item: Hotd0gEntryItem) {
+        let sheet = UIAlertController(
+            title: item.name,
+            message: "\(item.modeString) • \(item.size) Б\n\(item.path)",
+            preferredStyle: .actionSheet
+        )
+
+        sheet.addAction(UIAlertAction(title: "Просмотр (hd_read)", style: .default) { [weak self] _ in
+            self?.previewFile(item)
+        })
+
+        sheet.addAction(UIAlertAction(title: "Сохранить бэкап в Documents", style: .default) { [weak self] _ in
+            guard let self = self, let loaded = self.loadFileDataViaHotd0g(item: item, maxBytes: 65536) else { return }
+            self.saveBackupToDocuments(fileName: item.name, data: loaded.data)
+        })
+
+        sheet.addAction(UIAlertAction(title: "Поделиться...", style: .default) { [weak self] _ in
+            self?.shareFile(item)
+        })
+
+        sheet.addAction(UIAlertAction(title: "Дублировать", style: .default) { [weak self] _ in
+            self?.duplicateFile(item)
+        })
+
+        sheet.addAction(UIAlertAction(title: "Копировать в папку...", style: .default) { [weak self] _ in
+            self?.chooseDestinationDirectory(for: item, move: false)
+        })
+
+        sheet.addAction(UIAlertAction(title: "Переместить в папку...", style: .default) { [weak self] _ in
+            self?.chooseDestinationDirectory(for: item, move: true)
+        })
+
+        sheet.addAction(UIAlertAction(title: "Изменить файл...", style: .default) { [weak self] _ in
+            self?.editFile(item)
+        })
+
+        sheet.addAction(UIAlertAction(title: "Отмена", style: .cancel))
+
+        if let pop = sheet.popoverPresentationController {
+            pop.sourceView = view
+            pop.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
+        }
+        present(sheet, animated: true)
+    }
+
+    private func loadFileDataViaHotd0g(item: Hotd0gEntryItem, maxBytes: UInt64) -> (data: Data, totalSize: Int64)? {
+        let res = Hotd0gEngine.shared.readHotd0gFile(item.path, offset: 0, maxBytes: maxBytes)
+        let ok = (res["ok"] as? NSNumber)?.intValue ?? 0
+        let errnoVal = (res["errnoValue"] as? NSNumber)?.intValue ?? 0
+        let totalSize = (res["size"] as? NSNumber)?.int64Value ?? item.size
+
+        guard ok == 1 else {
+            let err = (res["error"] as? String) ?? "errno=\(errnoVal)"
+            showBackupResultAlert(title: "Ошибка чтения", message: "hd_read не удалось выполнить: \(err)")
+            return nil
+        }
+
+        if let data = res["data"] as? Data {
+            return (data, totalSize)
+        } else if let str = res["data"] as? String, let data = str.data(using: .utf8) {
+            return (data, totalSize)
+        }
+
+        showBackupResultAlert(title: "Нет данных", message: "Поле data пустое или имеет неподдерживаемый формат.")
+        return nil
+    }
+
+    // MARK: - Share, Duplicate, Copy, Move
+
+    private func shareFile(_ item: Hotd0gEntryItem) {
+        guard let loaded = loadFileDataViaHotd0g(item: item, maxBytes: 1_048_576) else { return }
+        let tempURL = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent((item.name as NSString).lastPathComponent)
+
+        do {
+            try loaded.data.write(to: tempURL, options: .atomic)
+            let activityVC = UIActivityViewController(activityItems: [tempURL], applicationActivities: nil)
+            if let pop = activityVC.popoverPresentationController {
+                pop.sourceView = view
+                pop.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
+            }
+            present(activityVC, animated: true)
+        } catch {
+            showBackupResultAlert(title: "Ошибка шаринга", message: error.localizedDescription)
+        }
+    }
+
+    private func duplicateFile(_ item: Hotd0gEntryItem) {
+        guard let loaded = loadFileDataViaHotd0g(item: item, maxBytes: 1_048_576) else { return }
+        let parentDir = (item.path as NSString).deletingLastPathComponent
+        let baseName = (item.name as NSString).deletingPathExtension
+        let ext = (item.name as NSString).pathExtension
+
+        var candidateName = ext.isEmpty ? "\(baseName)_copy" : "\(baseName)_copy.\(ext)"
+        var counter = 1
+        while FileManager.default.fileExists(atPath: (parentDir as NSString).appendingPathComponent(candidateName)) {
+            candidateName = ext.isEmpty ? "\(baseName)_copy_\(counter)" : "\(baseName)_copy_\(counter).\(ext)"
+            counter += 1
+        }
+
+        let destPath = (parentDir as NSString).appendingPathComponent(candidateName)
+        do {
+            try loaded.data.write(to: URL(fileURLWithPath: destPath), options: .atomic)
+            showBackupResultAlert(title: "Дубликат создан", message: "Сохранено как:\n\(destPath)")
+            reloadDirectory(attemptAutoGrant: false)
+        } catch {
+            showBackupResultAlert(title: "Ошибка дублирования", message: "Не удалось записать копию: \(error.localizedDescription)")
+        }
+    }
+
+    private func chooseDestinationDirectory(for item: Hotd0gEntryItem, move: Bool) {
+        let docsPath = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?.path ?? ""
+        let backupsPath = (docsPath as NSString).appendingPathComponent("Hotd0gBackups")
+        let parentPath = (item.path as NSString).deletingLastPathComponent
+
+        let alert = UIAlertController(
+            title: move ? "Переместить файл" : "Копировать файл",
+            message: "Введите путь целевой папки или выберите пресет",
+            preferredStyle: .alert
+        )
+        alert.addTextField { tf in
+            tf.text = backupsPath
+            tf.autocapitalizationType = .none
+            tf.autocorrectionType = .no
+        }
+
+        if !docsPath.isEmpty {
+            alert.addAction(UIAlertAction(title: "В App Documents", style: .default) { [weak self] _ in
+                self?.transferFile(item, toDirectory: docsPath, move: move)
+            })
+        }
+        alert.addAction(UIAlertAction(title: "В текущую папку", style: .default) { [weak self] _ in
+            self?.transferFile(item, toDirectory: parentPath, move: move)
+        })
+        alert.addAction(UIAlertAction(title: move ? "Переместить" : "Копировать", style: .default) { [weak self] _ in
+            guard let targetDir = alert.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !targetDir.isEmpty else { return }
+            self?.transferFile(item, toDirectory: targetDir, move: move)
+        })
+        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel))
+        present(alert, animated: true)
+    }
+
+    private func transferFile(_ item: Hotd0gEntryItem, toDirectory destDir: String, move: Bool) {
+        guard let loaded = loadFileDataViaHotd0g(item: item, maxBytes: 1_048_576) else { return }
+
+        let fm = FileManager.default
+        let destURL = URL(fileURLWithPath: destDir)
+        let targetFileURL = destURL.appendingPathComponent(item.name)
+
+        do {
+            try fm.createDirectory(at: destURL, withIntermediateDirectories: true)
+            try loaded.data.write(to: targetFileURL, options: .atomic)
+
+            if move {
+                try fm.removeItem(atPath: item.path)
+            }
+
+            showBackupResultAlert(
+                title: move ? "Файл перемещён" : "Файл скопирован",
+                message: "Путь:\n\(targetFileURL.path)"
+            )
+            reloadDirectory(attemptAutoGrant: false)
+        } catch {
+            showBackupResultAlert(
+                title: move ? "Ошибка перемещения" : "Ошибка копирования",
+                message: error.localizedDescription
+            )
+        }
+    }
+
+    // MARK: - Edit File (with Automatic Backup)
+
+    private func editFile(_ item: Hotd0gEntryItem) {
+        guard let loaded = loadFileDataViaHotd0g(item: item, maxBytes: 65536) else { return }
+
+        let isText = String(data: loaded.data, encoding: .utf8).map { !$0.contains("\0") } ?? false
+        let initialText: String
+        if isText, let str = String(data: loaded.data, encoding: .utf8) {
+            initialText = str
+        } else {
+            initialText = loaded.data.map { String(format: "%02x", $0) }.joined(separator: " ")
+        }
+
+        let alert = UIAlertController(
+            title: isText ? "Изменить текст: \(item.name)" : "Изменить HEX: \(item.name)",
+            message: "Перед сохранением автоматически создастся бэкап в Hotd0gBackups.",
+            preferredStyle: .alert
+        )
+        alert.addTextField { tf in
+            tf.text = initialText
+            tf.autocapitalizationType = .none
+            tf.autocorrectionType = .no
+        }
+
+        alert.addAction(UIAlertAction(title: "Сохранить", style: .destructive) { [weak self] _ in
+            guard let self = self,
+                  let edited = alert.textFields?.first?.text else { return }
+
+            let newData: Data?
+            if isText {
+                newData = edited.data(using: .utf8)
+            } else {
+                newData = Self.parseHexString(edited)
+            }
+
+            guard let finalData = newData else {
+                self.showBackupResultAlert(title: "Неверный формат", message: "Проверьте корректность введённых HEX-байтов.")
+                return
+            }
+
+            // 1. Обязательный бэкап исходного состояния
+            self.saveBackupToDocuments(fileName: item.name, data: loaded.data)
+
+            // 2. Попытка записи по целевому пути
+            do {
+                try finalData.write(to: URL(fileURLWithPath: item.path), options: .atomic)
+                self.showBackupResultAlert(
+                    title: "Файл обновлён",
+                    message: "Записано \(finalData.count) Б в:\n\(item.path)\nБэкап оригинала сохранён."
+                )
+                self.reloadDirectory(attemptAutoGrant: false)
+            } catch {
+                self.showBackupResultAlert(
+                    title: "Запись отклонена",
+                    message: "Бэкап создан, но записать в \(item.path) не удалось:\n\(error.localizedDescription)"
+                )
+            }
+        })
+
+        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel))
+        present(alert, animated: true)
+    }
+
+    private static func parseHexString(_ hex: String) -> Data? {
+        let cleaned = hex.components(separatedBy: CharacterSet.alphanumerics.inverted).joined()
+        guard cleaned.count % 2 == 0 else { return nil }
+        var data = Data(capacity: cleaned.count / 2)
+        var idx = cleaned.startIndex
+        while idx < cleaned.endIndex {
+            let nextIdx = cleaned.index(idx, offsetBy: 2)
+            let byteStr = cleaned[idx..<nextIdx]
+            guard let byte = UInt8(byteStr, radix: 16) else { return nil }
+            data.append(byte)
+            idx = nextIdx
+        }
+        return data
+    }
+
+    private func saveBackupToDocuments(fileName: String, data: Data) {
+        let fm = FileManager.default
+        guard let docsURL = fm.urls(for: .documentDirectory, in: .userDomainMask).first else {
+            showBackupResultAlert(title: "Ошибка бэкапа", message: "Не удалось найти папку App Documents.")
+            return
+        }
+
+        let backupDir = docsURL.appendingPathComponent("Hotd0gBackups", isDirectory: true)
+        do {
+            try fm.createDirectory(at: backupDir, withIntermediateDirectories: true)
+
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.dateFormat = "yyyyMMdd_HHmmss"
+            let stamp = formatter.string(from: Date())
+
+            let safeBaseName = (fileName as NSString).lastPathComponent
+                .replacingOccurrences(of: "/", with: "_")
+            let backupFileName = "\(stamp)_\(safeBaseName)"
+            let targetURL = backupDir.appendingPathComponent(backupFileName)
+
+            try data.write(to: targetURL, options: .atomic)
+            showBackupResultAlert(
+                title: "Бэкап сохранён",
+                message: "Файл сохранён (\(data.count) Б):\nHotd0gBackups/\(backupFileName)"
+            )
+        } catch {
+            showBackupResultAlert(
+                title: "Ошибка записи",
+                message: "Не удалось сохранить бэкап: \(error.localizedDescription)"
+            )
+        }
+    }
+
+    private func showBackupResultAlert(title: String, message: String) {
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default))
         present(alert, animated: true)
     }
 
@@ -509,7 +813,12 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
             let childVC = FileManagerBrowserViewController(initialPath: item.path)
             navigationController?.pushViewController(childVC, animated: true)
         } else {
-            previewFile(item)
+            if item.isDir {
+                let childVC = FileManagerBrowserViewController(initialPath: item.path)
+                navigationController?.pushViewController(childVC, animated: true)
+            } else {
+                showActionsForFile(item)
+        }
         }
     }
 }
