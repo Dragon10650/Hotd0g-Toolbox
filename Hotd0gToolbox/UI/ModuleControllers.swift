@@ -1,5 +1,35 @@
 import UIKit
 
+func makeStyledTextView(text: String) -> UITextView {
+    let tv = UITextView()
+    tv.text = text
+    tv.isEditable = false
+    tv.isSelectable = true
+    tv.backgroundColor = CyberTheme.surface
+    tv.textColor = CyberTheme.textPrimary
+    tv.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+    tv.layer.cornerRadius = 12
+    tv.layer.borderWidth = 1
+    tv.layer.borderColor = CyberTheme.borderSubtle.cgColor
+    tv.textContainerInset = UIEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
+    return tv
+}
+
+func attachSingleTextView(_ textView: UITextView, to containerView: UIView) {
+    containerView.subviews.forEach { $0.removeFromSuperview() }
+    containerView.backgroundColor = CyberTheme.background
+    textView.translatesAutoresizingMaskIntoConstraints = false
+    containerView.addSubview(textView)
+
+    let guide = containerView.safeAreaLayoutGuide
+    NSLayoutConstraint.activate([
+        textView.topAnchor.constraint(equalTo: guide.topAnchor, constant: 12),
+        textView.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 12),
+        textView.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -12),
+        textView.bottomAnchor.constraint(equalTo: guide.bottomAnchor, constant: -12)
+    ])
+}
+
 enum CyberTheme {
     static let background = UIColor(red: 0.027, green: 0.039, blue: 0.059, alpha: 1.0)     // #070A0F
     static let surface = UIColor(red: 0.059, green: 0.086, blue: 0.133, alpha: 1.0)        // #0F1622
@@ -195,8 +225,8 @@ final class ToolboxHomeViewController: UIViewController {
     private func refreshStatus() {
         let engine = Hotd0gEngine.shared
         let ident = engine.fetchIdentity()
-        let os = (ident["os"] as? String) ?? engine.osVersionString
-        let machine = (ident["machine"] as? String) ?? engine.deviceModel
+        let os = (ident["os"] as? String) ?? UIDevice.current.systemVersion
+        let machine = (ident["machine"] as? String) ?? UIDevice.current.model
         let uid = ident["uid"].map { "\($0)" } ?? "501"
         let active = engine.isExploitActive ? "ONLINE" : "SAFE_MODE"
 
