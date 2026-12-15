@@ -26,20 +26,57 @@ private func attachSingleTextView(_ textView: UITextView, to view: UIView) {
 }
 
 final class CompatibilityDetailViewController: UIViewController {
+    private var textView: UITextView?
+
     override func viewDidLoad() {
         super.viewDidLoad()
         title = "Совместимость Hotd0g"
+        let tv = makeStyledTextView(text: "")
+        self.textView = tv
+        attachSingleTextView(tv, to: view)
+
+        navigationItem.rightBarButtonItem = UIBarButtonItem(
+            title: "hd_connect",
+            style: .plain,
+            target: self,
+            action: #selector(runConnectCheck)
+        )
+
+        Hotd0gEngine.shared.configureLogger { [weak self] line in
+            guard let self = self, let current = self.textView?.text else { return }
+            self.textView?.text = current + "\n[LOG] \(line)"
+        }
+
+        renderReport(connectInfo: nil, identityInfo: nil)
+    }
+
+    @objc private func runConnectCheck() {
+        let conn = Hotd0gEngine.shared.connectHotd0g()
+        let ident = Hotd0gEngine.shared.fetchIdentity()
+        renderReport(connectInfo: conn, identityInfo: ident)
+    }
+
+    private func renderReport(connectInfo: [String: Any]?, identityInfo: [String: Any]?) {
         let report = Hotd0gEngine.shared.generateCompatibilityReport()
         let dirsText = report.directories.map { d in
             "• \(d.title) [R:\(d.canRead ? "OK" : "NO") / W:\(d.canWrite ? "OK" : "NO")]\n  \(d.path)"
         }.joined(separator: "\n")
         let warnsText = report.warnings.map { "⚠ \($0)" }.joined(separator: "\n")
-        let body = """
+
+        let connText = connectInfo.map { "\($0)" } ?? "Нажмите «hd_connect» в правом верхнем углу для вызова"
+        let identText = identityInfo.map { "\($0)" } ?? "Не запрашивалось"
+
+        textView?.text = """
         ОС: \(report.osVersion)
         Архитектура: \(report.architecture)
         Устройство: \(report.deviceModel)
-        Внешний код слинкован: \(report.exploitLinked ? "Да" : "Нет")
-        Статус сессии: \(report.exploitActive ? "Активен" : "Ограниченный режим")
+        Статус движка: \(Hotd0gEngine.shared.lastInitializationMessage)
+
+        hd_connect():
+        \(connText)
+
+        hd_identity():
+        \(identText)
 
         Директории:
         \(dirsText)
@@ -47,7 +84,6 @@ final class CompatibilityDetailViewController: UIViewController {
         Ограничения и предупреждения:
         \(warnsText)
         """
-        attachSingleTextView(makeStyledTextView(text: body), to: view)
     }
 }
 
