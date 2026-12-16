@@ -12,8 +12,15 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         let window = UIWindow(windowScene: windowScene)
         window.overrideUserInterfaceStyle = .dark
 
-        CyberTheme.applyGlobalAppearance()
         let nav = UINavigationController(rootViewController: DashboardViewController())
+        let appearance = UINavigationBarAppearance()
+        appearance.configureWithOpaqueBackground()
+        appearance.backgroundColor = ToolboxTheme.background
+        appearance.titleTextAttributes = [.foregroundColor: ToolboxTheme.textPrimary]
+        nav.navigationBar.standardAppearance = appearance
+        nav.navigationBar.scrollEdgeAppearance = appearance
+        nav.navigationBar.tintColor = ToolboxTheme.accentOrange
+
         window.rootViewController = nav
         self.window = window
         window.makeKeyAndVisible()
