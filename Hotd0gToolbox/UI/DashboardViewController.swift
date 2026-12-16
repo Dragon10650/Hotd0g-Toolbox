@@ -22,4 +22,3 @@ import UIKit
         self.window = window
         window.makeKeyAndVisible()
     }
-}
