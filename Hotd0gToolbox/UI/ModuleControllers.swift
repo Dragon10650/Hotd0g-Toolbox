@@ -1,258 +1,28 @@
 import UIKit
 
-func makeStyledTextView(text: String) -> UITextView {
+private func makeStyledTextView(text: String) -> UITextView {
     let tv = UITextView()
-    tv.text = text
+    tv.backgroundColor = ToolboxTheme.cardSurface
+    tv.textColor = ToolboxTheme.textPrimary
+    tv.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
     tv.isEditable = false
-    tv.isSelectable = true
-    tv.backgroundColor = CyberTheme.surface
-    tv.textColor = CyberTheme.textPrimary
-    tv.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
-    tv.layer.cornerRadius = 12
-    tv.layer.borderWidth = 1
-    tv.layer.borderColor = CyberTheme.borderSubtle.cgColor
+    tv.layer.cornerRadius = 10
     tv.textContainerInset = UIEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
+    tv.text = text
+    tv.translatesAutoresizingMaskIntoConstraints = false
     return tv
 }
 
-func attachSingleTextView(_ textView: UITextView, to containerView: UIView) {
-    containerView.subviews.forEach { $0.removeFromSuperview() }
-    containerView.backgroundColor = CyberTheme.background
-    textView.translatesAutoresizingMaskIntoConstraints = false
-    containerView.addSubview(textView)
-
-    let guide = containerView.safeAreaLayoutGuide
+private func attachSingleTextView(_ textView: UITextView, to view: UIView) {
+    view.backgroundColor = ToolboxTheme.background
+    view.overrideUserInterfaceStyle = .dark
+    view.addSubview(textView)
     NSLayoutConstraint.activate([
-        textView.topAnchor.constraint(equalTo: guide.topAnchor, constant: 12),
-        textView.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 12),
-        textView.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -12),
-        textView.bottomAnchor.constraint(equalTo: guide.bottomAnchor, constant: -12)
+        textView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 12),
+        textView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
+        textView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
+        textView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -12)
     ])
-}
-
-enum CyberTheme {
-    static let background = UIColor(red: 0.027, green: 0.039, blue: 0.059, alpha: 1.0)     // #070A0F
-    static let surface = UIColor(red: 0.059, green: 0.086, blue: 0.133, alpha: 1.0)        // #0F1622
-    static let surfaceElevated = UIColor(red: 0.075, green: 0.110, blue: 0.169, alpha: 1.0)// #131C2B
-    static let borderCyan = UIColor.systemCyan.withAlphaComponent(0.35)
-    static let borderSubtle = UIColor.white.withAlphaComponent(0.10)
-    static let neonCyan = UIColor(red: 0.0, green: 0.90, blue: 1.0, alpha: 1.0)
-    static let neonMint = UIColor(red: 0.12, green: 0.95, blue: 0.65, alpha: 1.0)
-    static let textPrimary = UIColor.white
-    static let textSecondary = UIColor(white: 0.65, alpha: 1.0)
-
-    static func applyGlobalAppearance() {
-        let navAppearance = UINavigationBarAppearance()
-        navAppearance.configureWithOpaqueBackground()
-        navAppearance.backgroundColor = background
-        navAppearance.titleTextAttributes = [
-            .foregroundColor: textPrimary,
-            .font: UIFont.monospacedSystemFont(ofSize: 16, weight: .semibold)
-        ]
-        navAppearance.largeTitleTextAttributes = [
-            .foregroundColor: neonCyan,
-            .font: UIFont.monospacedSystemFont(ofSize: 24, weight: .bold)
-        ]
-        UINavigationBar.appearance().standardAppearance = navAppearance
-        UINavigationBar.appearance().scrollEdgeAppearance = navAppearance
-        UINavigationBar.appearance().tintColor = neonCyan
-
-        let tabAppearance = UITabBarAppearance()
-        tabAppearance.configureWithOpaqueBackground()
-        tabAppearance.backgroundColor = surface
-        tabAppearance.stackedLayoutAppearance.normal.iconColor = textSecondary
-        tabAppearance.stackedLayoutAppearance.normal.titleTextAttributes = [
-            .foregroundColor: textSecondary,
-            .font: UIFont.monospacedSystemFont(ofSize: 11, weight: .medium)
-        ]
-        tabAppearance.stackedLayoutAppearance.selected.iconColor = neonCyan
-        tabAppearance.stackedLayoutAppearance.selected.titleTextAttributes = [
-            .foregroundColor: neonCyan,
-            .font: UIFont.monospacedSystemFont(ofSize: 11, weight: .semibold)
-        ]
-        UITabBar.appearance().standardAppearance = tabAppearance
-        if #available(iOS 15.0, *) {
-            UITabBar.appearance().scrollEdgeAppearance = tabAppearance
-        }
-        UITabBar.appearance().tintColor = neonCyan
-    }
-
-    static func styleCard(_ view: UIView, highlighted: Bool = false) {
-        view.backgroundColor = highlighted ? surfaceElevated : surface
-        view.layer.cornerRadius = 12
-        view.layer.borderWidth = 1
-        view.layer.borderColor = (highlighted ? borderCyan : borderSubtle).cgColor
-    }
-
-    static func makeCyberButton(title: String, accent: UIColor = neonCyan, target: Any?, action: Selector) -> UIButton {
-        let btn = UIButton(type: .system)
-        btn.setTitle(title, for: .normal)
-        btn.setTitleColor(accent, for: .normal)
-        btn.titleLabel?.font = .monospacedSystemFont(ofSize: 13, weight: .semibold)
-        btn.backgroundColor = surfaceElevated
-        btn.layer.cornerRadius = 10
-        btn.layer.borderWidth = 1
-        btn.layer.borderColor = accent.withAlphaComponent(0.45).cgColor
-        btn.heightAnchor.constraint(equalToConstant: 40).isActive = true
-        btn.addTarget(target, action: action, for: .touchUpInside)
-        return btn
-    }
-}
-
-// MARK: - Main Tab Bar (Without Numbers & Without Duplicate Dashboard Tab)
-
-final class MainTabBarController: UITabBarController {
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        CyberTheme.applyGlobalAppearance()
-
-        let compatVC = CompatibilityDetailViewController()
-        compatVC.title = "Совместимость"
-        compatVC.tabBarItem = UITabBarItem(
-            title: "Совместимость",
-            image: UIImage(systemName: "cpu"),
-            selectedImage: UIImage(systemName: "cpu.fill")
-        )
-        let compatNav = UINavigationController(rootViewController: compatVC)
-
-        let filesVC = FileManagerBrowserViewController(initialPath: "/private/var/mobile/Media/DCIM")
-        filesVC.title = "Файлы"
-        filesVC.tabBarItem = UITabBarItem(
-            title: "Файлы",
-            image: UIImage(systemName: "folder"),
-            selectedImage: UIImage(systemName: "folder.fill")
-        )
-        let filesNav = UINavigationController(rootViewController: filesVC)
-
-        let homeVC = ToolboxHomeViewController()
-        homeVC.title = "Инструменты"
-        homeVC.tabBarItem = UITabBarItem(
-            title: "Инструменты",
-            image: UIImage(systemName: "terminal"),
-            selectedImage: UIImage(systemName: "terminal.fill")
-        )
-        let homeNav = UINavigationController(rootViewController: homeVC)
-
-        viewControllers = [compatNav, filesNav, homeNav]
-    }
-}
-
-// MARK: - Toolbox Home (No Duplicate Compatibility/Dashboard Link)
-
-final class ToolboxHomeViewController: UIViewController {
-    private let statusCard = UIView()
-    private let statusLabel = UILabel()
-    private let quickCard = UIView()
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        title = "Hotd0g Toolbox"
-        view.backgroundColor = CyberTheme.background
-
-        CyberTheme.styleCard(statusCard, highlighted: true)
-        statusCard.translatesAutoresizingMaskIntoConstraints = false
-
-        statusLabel.translatesAutoresizingMaskIntoConstraints = false
-        statusLabel.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
-        statusLabel.textColor = CyberTheme.neonMint
-        statusLabel.numberOfLines = 0
-
-        statusCard.addSubview(statusLabel)
-        NSLayoutConstraint.activate([
-            statusLabel.topAnchor.constraint(equalTo: statusCard.topAnchor, constant: 14),
-            statusLabel.leadingAnchor.constraint(equalTo: statusCard.leadingAnchor, constant: 14),
-            statusLabel.trailingAnchor.constraint(equalTo: statusCard.trailingAnchor, constant: -14),
-            statusLabel.bottomAnchor.constraint(equalTo: statusCard.bottomAnchor, constant: -14)
-        ])
-
-        CyberTheme.styleCard(quickCard, highlighted: false)
-        quickCard.translatesAutoresizingMaskIntoConstraints = false
-
-        let btnOpenMedia = CyberTheme.makeCyberButton(
-            title: "Открыть /Media/DCIM",
-            accent: CyberTheme.neonCyan,
-            target: self,
-            action: #selector(openMediaFolder)
-        )
-        let btnOpenMobileDocs = CyberTheme.makeCyberButton(
-            title: "Открыть Mobile Documents",
-            accent: CyberTheme.neonCyan,
-            target: self,
-            action: #selector(openMobileDocsFolder)
-        )
-        let btnOpenBackups = CyberTheme.makeCyberButton(
-            title: "Открыть Hotd0gBackups",
-            accent: CyberTheme.neonMint,
-            target: self,
-            action: #selector(openBackupsFolder)
-        )
-
-        let stack = UIStackView(arrangedSubviews: [btnOpenMedia, btnOpenMobileDocs, btnOpenBackups])
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        stack.axis = .vertical
-        stack.spacing = 10
-
-        quickCard.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: quickCard.topAnchor, constant: 14),
-            stack.leadingAnchor.constraint(equalTo: quickCard.leadingAnchor, constant: 14),
-            stack.trailingAnchor.constraint(equalTo: quickCard.trailingAnchor, constant: -14),
-            stack.bottomAnchor.constraint(equalTo: quickCard.bottomAnchor, constant: -14)
-        ])
-
-        view.addSubview(statusCard)
-        view.addSubview(quickCard)
-
-        let guide = view.safeAreaLayoutGuide
-        NSLayoutConstraint.activate([
-            statusCard.topAnchor.constraint(equalTo: guide.topAnchor, constant: 16),
-            statusCard.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 16),
-            statusCard.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -16),
-
-            quickCard.topAnchor.constraint(equalTo: statusCard.bottomAnchor, constant: 14),
-            quickCard.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 16),
-            quickCard.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -16)
-        ])
-
-        refreshStatus()
-    }
-
-    override func viewWillAppear(_ animated: Bool) {
-        super.viewWillAppear(animated)
-        refreshStatus()
-    }
-
-    private func refreshStatus() {
-        let engine = Hotd0gEngine.shared
-        let ident = engine.fetchIdentity()
-        let os = (ident["os"] as? String) ?? UIDevice.current.systemVersion
-        let machine = (ident["machine"] as? String) ?? UIDevice.current.model
-        let uid = ident["uid"].map { "\($0)" } ?? "501"
-        let active = engine.isExploitActive ? "ONLINE" : "SAFE_MODE"
-
-        statusLabel.text = """
-        CORE // \(active)
-        TARGET // \(machine) • iOS \(os) • uid:\(uid)
-        ENGINE // \(engine.lastInitializationMessage)
-        """
-    }
-
-    @objc private func openMediaFolder() {
-        let vc = FileManagerBrowserViewController(initialPath: "/private/var/mobile/Media/DCIM")
-        navigationController?.pushViewController(vc, animated: true)
-    }
-
-    @objc private func openMobileDocsFolder() {
-        let vc = FileManagerBrowserViewController(initialPath: "/private/var/mobile/Library/Mobile Documents")
-        navigationController?.pushViewController(vc, animated: true)
-    }
-
-    @objc private func openBackupsFolder() {
-        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?.path ?? ""
-        let backups = (docs as NSString).appendingPathComponent("Hotd0gBackups")
-        let vc = FileManagerBrowserViewController(initialPath: backups)
-        navigationController?.pushViewController(vc, animated: true)
-    }
 }
 
 final class CompatibilityDetailViewController: UIViewController {
