@@ -923,7 +923,7 @@ final class AppDataManagerViewController: UIViewController, UITableViewDataSourc
         reloadContainers()
     }
 
-    private func reloadContainers() {
+        private func reloadContainers() {
         let discovered = AppDataService.shared.discoverContainers()
         var entries: [AppContainerEntry] = discovered.map { c in
             let st = Hotd0gEngine.shared.inspectPath(c.rootPath)
@@ -940,23 +940,27 @@ final class AppDataManagerViewController: UIViewController, UITableViewDataSourc
             )
         }
 
-        // Если AppDataService вернул пустой список, пробуем подхватить iCloud/Mobile Documents контейнеры
-        if entries.isEmpty {
-            let mobileDocsPath = "/private/var/mobile/Library/Mobile Documents"
-            let listRes = Hotd0gEngine.shared.listHotd0gPath(mobileDocsPath)
-            if let raw = listRes["entries"] as? [[String: Any]] {
-                entries = raw.compactMap { dict in
-                    let name = (dict["name"] as? String) ?? ""
-                    guard !name.isEmpty, !name.hasPrefix(".") else { return nil }
-                    let path = (dict["path"] as? String) ?? ((mobileDocsPath as NSString).appendingPathComponent(name))
-                    let readable = ((dict["readable"] as? NSNumber)?.intValue ?? 1) != 0
-                    return AppContainerEntry(
+        // Подхватываем папки из /private/var/mobile/Library/Mobile Documents через hd_list
+        let mobileDocsPath = "/private/var/mobile/Library/Mobile Documents"
+        let listRes = Hotd0gEngine.shared.listHotd0gPath(mobileDocsPath)
+        if let raw = listRes["entries"] as? [[String: Any]] {
+            let existingPaths = Set(entries.map { $0.rootPath })
+            for dict in raw {
+                let name = (dict["name"] as? String) ?? ""
+                guard !name.isEmpty, !name.hasPrefix(".") else { continue }
+                let path = (dict["path"] as? String) ?? ((mobileDocsPath as NSString).appendingPathComponent(name))
+                guard !existingPaths.contains(path) else { continue }
+
+                let readable = ((dict["readable"] as? NSNumber)?.intValue ?? 1) != 0
+                let writable = ((dict["writable"] as? NSNumber)?.intValue ?? 0) != 0
+                entries.append(
+                    AppContainerEntry(
                         name: name,
                         rootPath: path,
                         isAccessible: readable,
-                        statusSummary: "R:\(readable ? 1 : 0) • \(path)"
+                        statusSummary: "MobileDocs • R:\(readable ? 1 : 0)/W:\(writable ? 1 : 0) • \(path)"
                     )
-                }
+                )
             }
         }
 
