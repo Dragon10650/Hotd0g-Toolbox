@@ -4,6 +4,7 @@ final class DashboardViewController: UIViewController, UITableViewDataSource, UI
     private struct ToolItem {
         let title: String
         let subtitle: String
+        let iconName: String
         let makeController: () -> UIViewController
     }
 
@@ -20,46 +21,55 @@ final class DashboardViewController: UIViewController, UITableViewDataSource, UI
             ToolItem(
                 title: "Совместимость Hotd0g",
                 subtitle: "hd_connect, hd_identity, маршруты grant / fid / photos",
+                iconName: "checkmark.shield",
                 makeController: { CompatibilityDetailViewController() }
             ),
             ToolItem(
-                title: "File Manager",
+                title: "Файловый менеджер",
                 subtitle: "Навигация, hd_list, hd_read, бэкапы, копирование, перемещение, правка и удаление",
+                iconName: "folder",
                 makeController: { FileManagerBrowserViewController() }
             ),
             ToolItem(
-                title: "Tendies Manager",
+                title: "Менеджер Tendies",
                 subtitle: "Пакеты .tendies для PosterBoard",
+                iconName: "square.stack.3d.up",
                 makeController: { TendiesManagerViewController() }
             ),
             ToolItem(
-                title: "MobileGestalt Editor",
+                title: "Редактор MobileGestalt",
                 subtitle: "Записи конфигурации MobileGestalt",
+                iconName: "slider.horizontal.3",
                 makeController: { MobileGestaltEditorViewController() }
             ),
             ToolItem(
-                title: "Passcode Customizer",
+                title: "Настройка экрана пароля",
                 subtitle: "Темы и пресеты экрана пароля",
+                iconName: "lock.rectangle.on.rectangle",
                 makeController: { PasscodeCustomizerViewController() }
             ),
             ToolItem(
-                title: "Preferences Editor",
+                title: "Редактор настроек",
                 subtitle: "Редактор .plist в разрешённых директориях",
+                iconName: "doc.text",
                 makeController: { PreferencesEditorViewController() }
             ),
             ToolItem(
-                title: "App Data Manager",
+                title: "Данные приложений",
                 subtitle: "Обнаруженные контейнеры приложений",
+                iconName: "app.badge.checkmark",
                 makeController: { AppDataManagerViewController() }
             ),
             ToolItem(
-                title: "Backup & Restore",
+                title: "Резервные копии",
                 subtitle: "Сохранённые резервные копии",
+                iconName: "externaldrive.badge.timemachine",
                 makeController: { BackupRestoreViewController() }
             ),
             ToolItem(
-                title: "Settings",
+                title: "Параметры",
                 subtitle: "Состояние движка и параметры ОС",
+                iconName: "gearshape",
                 makeController: { ToolboxSettingsViewController() }
             )
         ]
@@ -93,6 +103,8 @@ final class DashboardViewController: UIViewController, UITableViewDataSource, UI
         config.secondaryText = item.subtitle
         config.secondaryTextProperties.color = .secondaryLabel
         config.secondaryTextProperties.font = .systemFont(ofSize: 12)
+        config.image = UIImage(systemName: item.iconName)
+        config.imageProperties.tintColor = ToolboxTheme.accentOrange
         cell.contentConfiguration = config
         cell.backgroundColor = ToolboxTheme.cardSurface
         cell.accessoryType = .disclosureIndicator
