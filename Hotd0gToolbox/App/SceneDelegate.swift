@@ -1,6 +1,6 @@
 import UIKit
 
-final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
 
     func scene(
@@ -8,28 +8,21 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         willConnectTo session: UISceneSession,
         options connectionOptions: UIScene.ConnectionOptions
     ) {
-        guard let windowScene = scene as? UIWindowScene else { return }
-
+        guard let windowScene = (scene as? UIWindowScene) else { return }
         let window = UIWindow(windowScene: windowScene)
-        let dashboardVC = DashboardViewController()
-        let navController = UINavigationController(rootViewController: dashboardVC)
+        window.overrideUserInterfaceStyle = .dark
 
+        let nav = UINavigationController(rootViewController: DashboardViewController())
         let appearance = UINavigationBarAppearance()
         appearance.configureWithOpaqueBackground()
-        appearance.backgroundColor = .black
-        appearance.titleTextAttributes = [.foregroundColor: UIColor.white]
-        appearance.largeTitleTextAttributes = [.foregroundColor: UIColor.white]
+        appearance.backgroundColor = ToolboxTheme.background
+        appearance.titleTextAttributes = [.foregroundColor: ToolboxTheme.textPrimary]
+        nav.navigationBar.standardAppearance = appearance
+        nav.navigationBar.scrollEdgeAppearance = appearance
+        nav.navigationBar.tintColor = ToolboxTheme.accentOrange
 
-        navController.navigationBar.standardAppearance = appearance
-        navController.navigationBar.scrollEdgeAppearance = appearance
-        navController.navigationBar.compactAppearance = appearance
-        navController.navigationBar.tintColor = .systemGreen
-
-        window.rootViewController = navController
-        window.overrideUserInterfaceStyle = .dark
-        window.makeKeyAndVisible()
+        window.rootViewController = nav
         self.window = window
-
-        _ = Hotd0gEngine.shared.initializeEngine()
+        window.makeKeyAndVisible()
     }
 }
