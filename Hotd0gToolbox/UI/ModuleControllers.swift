@@ -764,39 +764,43 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
         return data
     }
 
-    private func saveBackupToDocuments(fileName: String, data: Data) {
-        let fm = FileManager.default
-        guard let docsURL = fm.urls(for: .documentDirectory, in: .userDomainMask).first else {
-            showBackupResultAlert(title: "Ошибка бэкапа", message: "Не удалось найти папку App Documents.")
-            return
-        }
-
-        let backupDir = docsURL.appendingPathComponent("Hotd0gBackups", isDirectory: true)
-        do {
-            try fm.createDirectory(at: backupDir, withIntermediateDirectories: true)
-
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.dateFormat = "yyyyMMdd_HHmmss"
-            let stamp = formatter.string(from: Date())
-
-            let safeBaseName = (fileName as NSString).lastPathComponent
-                .replacingOccurrences(of: "/", with: "_")
-            let backupFileName = "\(stamp)_\(safeBaseName)"
-            let targetURL = backupDir.appendingPathComponent(backupFileName)
-
-            try data.write(to: targetURL, options: .atomic)
-            showBackupResultAlert(
-                title: "Бэкап сохранён",
-                message: "Файл сохранён (\(data.count) Б):\nHotd0gBackups/\(backupFileName)"
-            )
-        } catch {
-            showBackupResultAlert(
-                title: "Ошибка записи",
-                message: "Не удалось сохранить бэкап: \(error.localizedDescription)"
-            )
-        }
+    private func saveBackupToDocuments(fileName: String, data: Data, originalPath: String? = nil) {
+    let fm = FileManager.default
+    guard let docsURL = fm.urls(for: .documentDirectory, in: .userDomainMask).first else {
+        showBackupResultAlert(title: "Ошибка бэкапа", message: "Не удалось найти папку App Documents.")
+        return
     }
+
+    let backupDir = docsURL.appendingPathComponent("Hotd0gBackups", isDirectory: true)
+    do {
+        try fm.createDirectory(at: backupDir, withIntermediateDirectories: true)
+
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd_HHmmss"
+        let stamp = formatter.string(from: Date())
+
+        let safeBaseName = (fileName as NSString).lastPathComponent
+            .replacingOccurrences(of: "/", with: "_")
+        let backupFileName = "\(stamp)_\(safeBaseName)"
+        let targetURL = backupDir.appendingPathComponent(backupFileName)
+
+        try data.write(to: targetURL, options: .atomic)
+        if let orig = originalPath, !orig.isEmpty {
+            Hotd0gBackupManifest.recordOriginalPath(orig, forBackupFileName: backupFileName)
+        }
+        showBackupResultAlert(
+            title: "Бэкап сохранён",
+            message: "Файл сохранён (\(data.count) Б):\nHotd0gBackups/\(backupFileName)"
+        )
+    } catch {
+        showBackupResultAlert(
+            title: "Ошибка записи",
+            message: "Не удалось сохранить бэкап: \(error.localizedDescription)"
+        )
+    }
+}
+
 
     private func showBackupResultAlert(title: String, message: String) {
         let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
@@ -858,20 +862,469 @@ final class AppDataManagerViewController: UIViewController {
     }
 }
 
-final class BackupRestoreViewController: UIViewController {
+private enum Hotd0gBackupManifest {
+    private static var manifestURL: URL? {
+        guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
+            return nil
+        }
+        return docs
+            .appendingPathComponent("Hotd0gBackups", isDirectory: true)
+            .appendingPathComponent(".restore_manifest.json")
+    }
+
+    static func recordOriginalPath(_ originalPath: String, forBackupFileName backupFileName: String) {
+        guard let url = manifestURL else { return }
+        var map = loadMap()
+        map[backupFileName] = originalPath
+        saveMap(map, to: url)
+    }
+
+    static func originalPath(forBackupFileName backupFileName: String) -> String? {
+        loadMap()[backupFileName]
+    }
+
+    static func renameKey(from oldName: String, to newName: String) {
+        guard let url = manifestURL else { return }
+        var map = loadMap()
+        if let orig = map.removeValue(forKey: oldName) {
+            map[newName] = orig
+        }
+        saveMap(map, to: url)
+    }
+
+    static func removeKey(_ backupFileName: String) {
+        guard let url = manifestURL else { return }
+        var map = loadMap()
+        map.removeValue(forKey: backupFileName)
+        saveMap(map, to: url)
+    }
+
+    private static func loadMap() -> [String: String] {
+        guard let url = manifestURL,
+              let data = try? Data(contentsOf: url),
+              let dict = try? JSONSerialization.jsonObject(with: data) as? [String: String] else {
+            return [:]
+        }
+        return dict
+    }
+
+    private static func saveMap(_ map: [String: String], to url: URL) {
+        do {
+            try FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            let data = try JSONSerialization.data(withJSONObject: map, options: [.prettyPrinted, .sortedKeys])
+            try data.write(to: url, options: .atomic)
+        } catch {
+            // Игнорируем ошибку записи манифеста, чтобы не блокировать основной бэкап
+        }
+    }
+}
+
+private struct BackupFileEntry {
+    let fileName: String
+    let fileURL: URL
+    let size: Int64
+    let modifiedDate: Date
+    let originalPath: String?
+
+    var originalFileName: String {
+        if let orig = originalPath, !(orig as NSString).lastPathComponent.isEmpty {
+            return (orig as NSString).lastPathComponent
+        }
+        // Отбрасываем префикс вида YYYYMMDD_HHMMSS_
+        let parts = fileName.split(separator: "_", maxSplits: 2, omittingEmptySubsequences: false)
+        if parts.count == 3, parts[0].count == 8, parts[1].count == 6 {
+            return String(parts[2])
+        }
+        return fileName
+    }
+}
+
+final class BackupRestoreViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
+    private let tableView = UITableView(frame: .zero, style: .plain)
+    private let infoLabel = UILabel()
+    private var items: [BackupFileEntry] = []
+
+    private var backupsDirectoryURL: URL? {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("Hotd0gBackups", isDirectory: true)
+    }
+
+    @objc private func onDeleteAllTapped() {
+        guard !items.isEmpty else { return }
+        confirmDeleteAllBackups()
+    }
+
+    private func confirmDeleteAllBackups() {
+        let alert = UIAlertController(
+            title: "Удалить все резервные копии?",
+            message: "Будет удалено файлов: \(items.count) из Hotd0gBackups. Это действие нельзя отменить.",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "Удалить все", style: .destructive) { [weak self] _ in
+            self?.performDeleteAllBackups()
+        })
+        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel))
+        present(alert, animated: true)
+    }
+
+    private func performDeleteAllBackups() {
+        let fm = FileManager.default
+        guard let dirURL = backupsDirectoryURL else { return }
+
+        var deletedCount = 0
+        var lastError: Error?
+
+        for entry in items {
+            do {
+                try fm.removeItem(at: entry.fileURL)
+                deletedCount += 1
+            } catch {
+                lastError = error
+            }
+        }
+
+        let manifestURL = dirURL.appendingPathComponent(".restore_manifest.json")
+        if fm.fileExists(atPath: manifestURL.path) {
+            try? fm.removeItem(at: manifestURL)
+        }
+
+        reloadBackups()
+
+        if let err = lastError {
+            showAlert(
+                title: "Удалено частично",
+                message: "Удалено файлов: \(deletedCount).\nОшибка: \(err.localizedDescription)"
+            )
+        } else {
+            showAlert(
+                title: "Все бэкапы удалены",
+                message: "Удалено файлов: \(deletedCount)."
+            )
+        }
+    }
+
+
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "Backup & Restore"
-        let backups = BackupService.shared.listBackups()
-        let lines = backups.map { b in
-            "• \(b.label) — файлов: \(b.items.count)"
-        }
-        let body = """
-        Сохранено резервных копий: \(backups.count)
+        title = "Резервные копии"
+        view.backgroundColor = ToolboxTheme.background
+        view.overrideUserInterfaceStyle = .dark
 
-        \(lines.isEmpty ? "Резервных копий пока нет." : lines.joined(separator: "\n"))
-        """
-        attachSingleTextView(makeStyledTextView(text: body), to: view)
+        let deleteAllButton = UIBarButtonItem(
+        image: UIImage(systemName: "trash"),
+        style: .plain,
+        target: self,
+        action: #selector(onDeleteAllTapped)
+        )
+        deleteAllButton.tintColor = .systemRed
+
+        let refreshButton = UIBarButtonItem(
+            barButtonSystemItem: .refresh,
+            target: self,
+            action: #selector(onRefreshTapped)
+        )
+
+        navigationItem.rightBarButtonItems = [refreshButton, deleteAllButton]
+
+
+        infoLabel.translatesAutoresizingMaskIntoConstraints = false
+        infoLabel.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        infoLabel.textColor = ToolboxTheme.accentOrange
+        infoLabel.backgroundColor = ToolboxTheme.cardSurface
+        infoLabel.numberOfLines = 2
+
+        tableView.translatesAutoresizingMaskIntoConstraints = false
+        tableView.backgroundColor = ToolboxTheme.background
+        tableView.separatorColor = UIColor(white: 0.2, alpha: 1)
+        tableView.dataSource = self
+        tableView.delegate = self
+        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "BackupCell")
+
+        view.addSubview(infoLabel)
+        view.addSubview(tableView)
+
+        let guide = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            infoLabel.topAnchor.constraint(equalTo: guide.topAnchor, constant: 6),
+            infoLabel.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 12),
+            infoLabel.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -12),
+
+            tableView.topAnchor.constraint(equalTo: infoLabel.bottomAnchor, constant: 6),
+            tableView.leadingAnchor.constraint(equalTo: guide.leadingAnchor),
+            tableView.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
+            tableView.bottomAnchor.constraint(equalTo: guide.bottomAnchor)
+        ])
+
+        reloadBackups()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        reloadBackups()
+    }
+
+    @objc private func onRefreshTapped() {
+        reloadBackups()
+    }
+
+    private func reloadBackups() {
+        let fm = FileManager.default
+        guard let dirURL = backupsDirectoryURL else {
+            items = []
+            infoLabel.text = "Папка Hotd0gBackups недоступна"
+            tableView.reloadData()
+            return
+        }
+
+        do {
+            try fm.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            let urls = try fm.contentsOfDirectory(
+                at: dirURL,
+                includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey, .isDirectoryKey],
+                options: [.skipsHiddenFiles]
+            )
+
+            var parsed: [BackupFileEntry] = []
+            for url in urls {
+                let vals = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey, .isDirectoryKey])
+                if vals?.isDirectory == true { continue }
+                let name = url.lastPathComponent
+                let size = Int64(vals?.fileSize ?? 0)
+                let date = vals?.contentModificationDate ?? Date.distantPast
+                let origPath = Hotd0gBackupManifest.originalPath(forBackupFileName: name)
+                parsed.append(
+                    BackupFileEntry(
+                        fileName: name,
+                        fileURL: url,
+                        size: size,
+                        modifiedDate: date,
+                        originalPath: origPath
+                    )
+                )
+            }
+
+            items = parsed.sorted { $0.modifiedDate > $1.modifiedDate }
+            infoLabel.text = "Hotd0gBackups: \(items.count) файл(ов)\n\(dirURL.path)"
+            navigationItem.rightBarButtonItems?.last?.isEnabled = !items.isEmpty
+        } catch {
+            items = []
+            infoLabel.text = "Ошибка чтения Hotd0gBackups: \(error.localizedDescription)"
+            navigationItem.rightBarButtonItems?.last?.isEnabled = false
+        }
+
+        tableView.reloadData()
+    }
+
+    private func presentActions(for entry: BackupFileEntry) {
+        let origInfo = entry.originalPath ?? "Исходный путь не записан"
+        let sheet = UIAlertController(
+            title: entry.fileName,
+            message: "\(entry.size) Б\nИсточник: \(origInfo)",
+            preferredStyle: .actionSheet
+        )
+
+        sheet.addAction(UIAlertAction(title: "Восстановить в исходную папку", style: .default) { [weak self] _ in
+            self?.restoreEntry(entry)
+        })
+
+        sheet.addAction(UIAlertAction(title: "Переместить", style: .default) { [weak self] _ in
+            self?.promptMoveEntry(entry)
+        })
+
+        sheet.addAction(UIAlertAction(title: "Копировать путь", style: .default) { [weak self] _ in
+            self?.copyPath(for: entry)
+        })
+
+        sheet.addAction(UIAlertAction(title: "Удалить", style: .destructive) { [weak self] _ in
+            self?.confirmDeleteEntry(entry)
+        })
+
+        sheet.addAction(UIAlertAction(title: "Отмена", style: .cancel))
+
+        if let pop = sheet.popoverPresentationController {
+            pop.sourceView = view
+            pop.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
+        }
+        present(sheet, animated: true)
+    }
+
+    private func restoreEntry(_ entry: BackupFileEntry) {
+        if let originalPath = entry.originalPath, !originalPath.isEmpty {
+            performRestore(entry: entry, targetFilePath: originalPath)
+        } else {
+            let alert = UIAlertController(
+                title: "Укажите путь восстановления",
+                message: "Исходный путь не сохранён. Введите полный путь файла назначения:",
+                preferredStyle: .alert
+            )
+            let docsPath = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?.path ?? ""
+            let defaultDest = (docsPath as NSString).appendingPathComponent(entry.originalFileName)
+            alert.addTextField { tf in
+                tf.text = defaultDest
+                tf.autocapitalizationType = .none
+                tf.autocorrectionType = .no
+            }
+            alert.addAction(UIAlertAction(title: "Восстановить", style: .default) { [weak self] _ in
+                guard let path = alert.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !path.isEmpty else { return }
+                self?.performRestore(entry: entry, targetFilePath: path)
+            })
+            alert.addAction(UIAlertAction(title: "Отмена", style: .cancel))
+            present(alert, animated: true)
+        }
+    }
+
+    private func performRestore(entry: BackupFileEntry, targetFilePath: String) {
+        let fm = FileManager.default
+        do {
+            let data = try Data(contentsOf: entry.fileURL)
+            let targetURL = URL(fileURLWithPath: targetFilePath)
+            try fm.createDirectory(at: targetURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: targetURL, options: .atomic)
+            showAlert(
+                title: "Файл восстановлен",
+                message: "Записано \(data.count) Б в:\n\(targetFilePath)"
+            )
+        } catch {
+            // Если исходный путь недоступен из-за песочницы/прав, предлагаем сохранить в App Documents
+            let fallbackAlert = UIAlertController(
+                title: "Не удалось записать по пути",
+                message: "\(error.localizedDescription)\n\nСохранить восстановленный файл в корень App Documents?",
+                preferredStyle: .alert
+            )
+            fallbackAlert.addAction(UIAlertAction(title: "В App Documents", style: .default) { [weak self] _ in
+                guard let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+                let safeDest = docs.appendingPathComponent(entry.originalFileName)
+                do {
+                    try dataFallback(from: entry.fileURL).write(to: safeDest, options: .atomic)
+                    self?.showAlert(title: "Сохранено в Documents", message: safeDest.path)
+                } catch {
+                    self?.showAlert(title: "Ошибка", message: error.localizedDescription)
+                }
+            })
+            fallbackAlert.addAction(UIAlertAction(title: "Отмена", style: .cancel))
+            present(fallbackAlert, animated: true)
+        }
+    }
+
+    private func dataFallback(from url: URL) throws -> Data {
+        try Data(contentsOf: url)
+    }
+
+    private func promptMoveEntry(_ entry: BackupFileEntry) {
+        let docsPath = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?.path ?? ""
+        let alert = UIAlertController(
+            title: "Переместить бэкап",
+            message: "Введите путь папки назначения:",
+            preferredStyle: .alert
+        )
+        alert.addTextField { tf in
+            tf.text = docsPath
+            tf.autocapitalizationType = .none
+            tf.autocorrectionType = .no
+        }
+        alert.addAction(UIAlertAction(title: "Переместить", style: .default) { [weak self] _ in
+            guard let self = self,
+                  let dirStr = alert.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !dirStr.isEmpty else { return }
+            self.performMove(entry: entry, toDirectory: dirStr)
+        })
+        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel))
+        present(alert, animated: true)
+    }
+
+    private func performMove(entry: BackupFileEntry, toDirectory dirPath: String) {
+        let fm = FileManager.default
+        let destDirURL = URL(fileURLWithPath: dirPath, isDirectory: true)
+        let destFileURL = destDirURL.appendingPathComponent(entry.fileName)
+
+        do {
+            try fm.createDirectory(at: destDirURL, withIntermediateDirectories: true)
+            if fm.fileExists(atPath: destFileURL.path) {
+                try fm.removeItem(at: destFileURL)
+            }
+            try fm.moveItem(at: entry.fileURL, to: destFileURL)
+
+            if destDirURL.standardizedFileURL == backupsDirectoryURL?.standardizedFileURL {
+                Hotd0gBackupManifest.renameKey(from: entry.fileName, to: destFileURL.lastPathComponent)
+            } else {
+                Hotd0gBackupManifest.removeKey(entry.fileName)
+            }
+
+            reloadBackups()
+            showAlert(title: "Перемещено", message: "Новый путь:\n\(destFileURL.path)")
+        } catch {
+            showAlert(title: "Ошибка перемещения", message: error.localizedDescription)
+        }
+    }
+
+    private func copyPath(for entry: BackupFileEntry) {
+        UIPasteboard.general.string = entry.fileURL.path
+        showAlert(title: "Путь скопирован", message: entry.fileURL.path)
+    }
+
+    private func confirmDeleteEntry(_ entry: BackupFileEntry) {
+        let alert = UIAlertController(
+            title: "Удалить резервную копию?",
+            message: entry.fileName,
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "Удалить", style: .destructive) { [weak self] _ in
+            self?.performDelete(entry: entry)
+        })
+        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel))
+        present(alert, animated: true)
+    }
+
+    private func performDelete(entry: BackupFileEntry) {
+        do {
+            try FileManager.default.removeItem(at: entry.fileURL)
+            Hotd0gBackupManifest.removeKey(entry.fileName)
+            reloadBackups()
+            showAlert(title: "Удалено", message: "Файл удалён:\n\(entry.fileName)")
+        } catch {
+            showAlert(title: "Ошибка удаления", message: error.localizedDescription)
+        }
+    }
+
+    private func showAlert(title: String, message: String) {
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default))
+        present(alert, animated: true)
+    }
+
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        items.count
+    }
+
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: "BackupCell", for: indexPath)
+        let entry = items[indexPath.row]
+        var config = cell.defaultContentConfiguration()
+        config.text = entry.fileName
+        config.textProperties.color = ToolboxTheme.textPrimary
+        config.textProperties.font = .monospacedSystemFont(ofSize: 13, weight: .medium)
+
+        let srcLabel = entry.originalPath ?? "путь не задан"
+        config.secondaryText = "\(entry.size) Б • \(srcLabel)"
+        config.secondaryTextProperties.color = .secondaryLabel
+        config.secondaryTextProperties.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+
+        config.image = UIImage(systemName: "doc.badge.clock")
+        config.imageProperties.tintColor = ToolboxTheme.accentOrange
+
+        cell.contentConfiguration = config
+        cell.backgroundColor = ToolboxTheme.cardSurface
+        cell.accessoryType = .disclosureIndicator
+        return cell
+    }
+
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        presentActions(for: items[indexPath.row])
     }
 }
 
