@@ -66,13 +66,14 @@ final class DashboardViewController: UIViewController, UITableViewDataSource, UI
         refreshStatusBanner()
     }
 
-    private func refreshStatusBanner() {
+        private func refreshStatusBanner() {
         let engine = Hotd0gEngine.shared
         let activeTag = engine.isExploitActive ? "ACTIVE" : "SAFE MODE"
-        statusBanner.text = " [\(activeTag)] \(engine.osVersionString) (\(engine.architecture))\n \(engine.lastInitializationMessage)"
+        let arch = engine.generateCompatibilityReport().architecture
+        statusBanner.text = " [\(activeTag)] \(engine.osVersionString) (\(arch))\n \(engine.lastInitializationMessage)"
         statusBanner.textColor = engine.isExploitActive ? .systemGreen : .systemOrange
     }
-
+    
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         items.count
     }
