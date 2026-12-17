@@ -1,95 +1,100 @@
 import UIKit
 
 final class DashboardViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
-    private struct MenuItem {
+    private struct ToolItem {
         let title: String
         let subtitle: String
         let makeController: () -> UIViewController
     }
 
-    private let statusBanner = UILabel()
     private let tableView = UITableView(frame: .zero, style: .insetGrouped)
-    private var items: [MenuItem] = []
+    private var items: [ToolItem] = []
 
     override func viewDidLoad() {
         super.viewDidLoad()
         title = "Hotd0g Toolbox"
-        view.backgroundColor = .black
-
-        statusBanner.translatesAutoresizingMaskIntoConstraints = false
-        statusBanner.font = .monospacedSystemFont(ofSize: 12, weight: .semibold)
-        statusBanner.textColor = .systemGreen
-        statusBanner.backgroundColor = UIColor(white: 0.12, alpha: 1)
-        statusBanner.numberOfLines = 3
-        statusBanner.layer.cornerRadius = 10
-        statusBanner.clipsToBounds = true
-
-        tableView.translatesAutoresizingMaskIntoConstraints = false
-        tableView.backgroundColor = .black
-        tableView.dataSource = self
-        tableView.delegate = self
-        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "DashboardCell")
-
-        view.addSubview(statusBanner)
-        view.addSubview(tableView)
-
-        let guide = view.safeAreaLayoutGuide
-        NSLayoutConstraint.activate([
-            statusBanner.topAnchor.constraint(equalTo: guide.topAnchor, constant: 10),
-            statusBanner.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 14),
-            statusBanner.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -14),
-
-            tableView.topAnchor.constraint(equalTo: statusBanner.bottomAnchor, constant: 8),
-            tableView.leadingAnchor.constraint(equalTo: guide.leadingAnchor),
-            tableView.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
-            tableView.bottomAnchor.constraint(equalTo: guide.bottomAnchor)
-        ])
+        view.backgroundColor = ToolboxTheme.background
+        view.overrideUserInterfaceStyle = .dark
 
         items = [
-            MenuItem(
+            ToolItem(
                 title: "Совместимость Hotd0g",
-                subtitle: "Проверка hd_connect, hd_identity, маршрутов grant / fid / photos и путей",
+                subtitle: "hd_connect, hd_identity, маршруты grant / fid / photos",
                 makeController: { CompatibilityDetailViewController() }
             ),
-            MenuItem(
+            ToolItem(
                 title: "File Manager",
                 subtitle: "Навигация, hd_list, hd_read, бэкапы, копирование, перемещение, правка и удаление",
                 makeController: { FileManagerBrowserViewController() }
+            ),
+            ToolItem(
+                title: "Tendies Manager",
+                subtitle: "Пакеты .tendies для PosterBoard",
+                makeController: { TendiesManagerViewController() }
+            ),
+            ToolItem(
+                title: "MobileGestalt Editor",
+                subtitle: "Записи конфигурации MobileGestalt",
+                makeController: { MobileGestaltEditorViewController() }
+            ),
+            ToolItem(
+                title: "Passcode Customizer",
+                subtitle: "Темы и пресеты экрана пароля",
+                makeController: { PasscodeCustomizerViewController() }
+            ),
+            ToolItem(
+                title: "Preferences Editor",
+                subtitle: "Редактор .plist в разрешённых директориях",
+                makeController: { PreferencesEditorViewController() }
+            ),
+            ToolItem(
+                title: "App Data Manager",
+                subtitle: "Обнаруженные контейнеры приложений",
+                makeController: { AppDataManagerViewController() }
+            ),
+            ToolItem(
+                title: "Backup & Restore",
+                subtitle: "Сохранённые резервные копии",
+                makeController: { BackupRestoreViewController() }
+            ),
+            ToolItem(
+                title: "Settings",
+                subtitle: "Состояние движка и параметры ОС",
+                makeController: { ToolboxSettingsViewController() }
             )
         ]
 
-        refreshStatusBanner()
+        tableView.translatesAutoresizingMaskIntoConstraints = false
+        tableView.backgroundColor = ToolboxTheme.background
+        tableView.dataSource = self
+        tableView.delegate = self
+        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "ToolCell")
+
+        view.addSubview(tableView)
+        NSLayoutConstraint.activate([
+            tableView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        ])
     }
 
-    override func viewWillAppear(_ animated: Bool) {
-        super.viewWillAppear(animated)
-        refreshStatusBanner()
-    }
-
-        private func refreshStatusBanner() {
-        let engine = Hotd0gEngine.shared
-        let activeTag = engine.isExploitActive ? "ACTIVE" : "SAFE MODE"
-        let arch = engine.generateCompatibilityReport().architecture
-        statusBanner.text = " [\(activeTag)] \(engine.osVersionString) (\(arch))\n \(engine.lastInitializationMessage)"
-        statusBanner.textColor = engine.isExploitActive ? .systemGreen : .systemOrange
-    }
-    
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         items.count
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        let cell = tableView.dequeueReusableCell(withIdentifier: "DashboardCell", for: indexPath)
+        let cell = tableView.dequeueReusableCell(withIdentifier: "ToolCell", for: indexPath)
         let item = items[indexPath.row]
         var config = cell.defaultContentConfiguration()
         config.text = item.title
-        config.textProperties.color = .white
+        config.textProperties.color = ToolboxTheme.textPrimary
         config.textProperties.font = .systemFont(ofSize: 16, weight: .semibold)
         config.secondaryText = item.subtitle
-        config.secondaryTextProperties.color = .lightGray
+        config.secondaryTextProperties.color = .secondaryLabel
         config.secondaryTextProperties.font = .systemFont(ofSize: 12)
         cell.contentConfiguration = config
-        cell.backgroundColor = UIColor(white: 0.12, alpha: 1)
+        cell.backgroundColor = ToolboxTheme.cardSurface
         cell.accessoryType = .disclosureIndicator
         return cell
     }
