@@ -1196,22 +1196,21 @@ final class BackupRestoreViewController: UIViewController, UITableViewDataSource
                 preferredStyle: .alert
             )
             fallbackAlert.addAction(UIAlertAction(title: "В App Documents", style: .default) { [weak self] _ in
-                guard let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+                guard let self = self,
+                      let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
                 let safeDest = docs.appendingPathComponent(entry.originalFileName)
                 do {
-                    try dataFallback(from: entry.fileURL).write(to: safeDest, options: .atomic)
-                    self?.showAlert(title: "Сохранено в Documents", message: safeDest.path)
+                    let data = try Data(contentsOf: entry.fileURL)
+                    try data.write(to: safeDest, options: .atomic)
+                    self.showAlert(title: "Сохранено в Documents", message: safeDest.path)
                 } catch {
-                    self?.showAlert(title: "Ошибка", message: error.localizedDescription)
+                    self.showAlert(title: "Ошибка", message: error.localizedDescription)
                 }
             })
+
             fallbackAlert.addAction(UIAlertAction(title: "Отмена", style: .cancel))
             present(fallbackAlert, animated: true)
         }
-    }
-
-    private func dataFallback(from url: URL) throws -> Data {
-        try Data(contentsOf: url)
     }
 
     private func promptMoveEntry(_ entry: BackupFileEntry) {
