@@ -8,6 +8,7 @@ final class DashboardViewController: UIViewController, UITableViewDataSource, UI
         let makeController: () -> UIViewController
     }
 
+    private let headerCard = UILabel()
     private let tableView = UITableView(frame: .zero, style: .insetGrouped)
     private var items: [ToolItem] = []
 
@@ -16,6 +17,14 @@ final class DashboardViewController: UIViewController, UITableViewDataSource, UI
         title = "Hotd0g Toolbox"
         view.backgroundColor = ToolboxTheme.background
         view.overrideUserInterfaceStyle = .dark
+
+        headerCard.translatesAutoresizingMaskIntoConstraints = false
+        headerCard.backgroundColor = ToolboxTheme.cardSurface
+        headerCard.textColor = ToolboxTheme.textPrimary
+        headerCard.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        headerCard.numberOfLines = 0
+        headerCard.layer.cornerRadius = 10
+        headerCard.clipsToBounds = true
 
         items = [
             ToolItem(
@@ -80,13 +89,55 @@ final class DashboardViewController: UIViewController, UITableViewDataSource, UI
         tableView.delegate = self
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "ToolCell")
 
+        view.addSubview(headerCard)
         view.addSubview(tableView)
+
+        let guide = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
-            tableView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+            headerCard.topAnchor.constraint(equalTo: guide.topAnchor, constant: 10),
+            headerCard.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 16),
+            headerCard.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -16),
+
+            tableView.topAnchor.constraint(equalTo: headerCard.bottomAnchor, constant: 6),
+            tableView.leadingAnchor.constraint(equalTo: guide.leadingAnchor),
+            tableView.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
+            tableView.bottomAnchor.constraint(equalTo: guide.bottomAnchor)
         ])
+
+        refreshHeaderCard()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        refreshHeaderCard()
+    }
+
+    private func machineIdentifier() -> String {
+        var systemInfo = utsname()
+        uname(&systemInfo)
+        return withUnsafePointer(to: &systemInfo.machine) {
+            $0.withMemoryRebound(to: CChar.self, capacity: 1) {
+                String(validatingUTF8: $0) ?? UIDevice.current.model
+            }
+        }
+    }
+
+    private func refreshHeaderCard() {
+        let engine = Hotd0gEngine.shared
+        let deviceName = UIDevice.current.name
+        let modelId = machineIdentifier()
+        let osText = engine.osVersionString
+        let initStatus = engine.lastInitializationMessage
+        let activeText = engine.isExploitActive ? "ДА (активен)" : "НЕТ / ограниченный режим"
+
+        headerCard.text = """
+         Устройство: \(deviceName)
+         Модель: \(modelId) (\(UIDevice.current.model))
+         ОС: \(osText)
+         Эксплойт инициализирован: \(initStatus)
+         Эксплойт работает: \(activeText)
+        """
+        headerCard.textColor = engine.isExploitActive ? ToolboxTheme.textPrimary : .systemOrange
     }
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
