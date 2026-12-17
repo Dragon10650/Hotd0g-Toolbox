@@ -844,21 +844,231 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
     }
 }
 
-final class AppDataManagerViewController: UIViewController {
+private struct AppContainerEntry {
+    let name: String
+    let rootPath: String
+    let isAccessible: Bool
+    let statusSummary: String
+}
+
+final class AppDataManagerViewController: UIViewController, UITableViewDataSource, UITableViewDelegate, UISearchBarDelegate {
+    private let searchBar = UISearchBar()
+    private let summaryLabel = UILabel()
+    private let tableView = UITableView(frame: .zero, style: .plain)
+
+    private var allContainers: [AppContainerEntry] = []
+    private var filteredContainers: [AppContainerEntry] = []
+
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "App Data Manager"
-        let containers = AppDataService.shared.discoverContainers()
-        let lines = containers.map { c in
-            "• \(c.name) [доступ: \(c.isAccessible ? "да" : "нет")]\n  \(c.rootPath)"
-        }.joined(separator: "\n")
-        let body = """
-        Обнаруженные контейнеры:
-        \(lines)
+        title = "Данные приложений"
+        view.backgroundColor = ToolboxTheme.background
+        view.overrideUserInterfaceStyle = .dark
 
-        Keychain и базы TCC недоступны.
-        """
-        attachSingleTextView(makeStyledTextView(text: body), to: view)
+        navigationItem.rightBarButtonItem = UIBarButtonItem(
+            barButtonSystemItem: .refresh,
+            target: self,
+            action: #selector(onRefreshTapped)
+        )
+
+        searchBar.translatesAutoresizingMaskIntoConstraints = false
+        searchBar.searchBarStyle = .minimal
+        searchBar.placeholder = "Поиск контейнера или пути..."
+        searchBar.tintColor = ToolboxTheme.accentOrange
+        searchBar.barStyle = .black
+        searchBar.delegate = self
+
+        summaryLabel.translatesAutoresizingMaskIntoConstraints = false
+        summaryLabel.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        summaryLabel.textColor = ToolboxTheme.accentOrange
+        summaryLabel.backgroundColor = ToolboxTheme.cardSurface
+        summaryLabel.numberOfLines = 2
+
+        tableView.translatesAutoresizingMaskIntoConstraints = false
+        tableView.backgroundColor = ToolboxTheme.background
+        tableView.separatorColor = UIColor(white: 0.2, alpha: 1)
+        tableView.dataSource = self
+        tableView.delegate = self
+        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "AppContainerCell")
+
+        view.addSubview(searchBar)
+        view.addSubview(summaryLabel)
+        view.addSubview(tableView)
+
+        let guide = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            searchBar.topAnchor.constraint(equalTo: guide.topAnchor, constant: 4),
+            searchBar.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 6),
+            searchBar.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -6),
+
+            summaryLabel.topAnchor.constraint(equalTo: searchBar.bottomAnchor, constant: 4),
+            summaryLabel.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 12),
+            summaryLabel.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -12),
+
+            tableView.topAnchor.constraint(equalTo: summaryLabel.bottomAnchor, constant: 6),
+            tableView.leadingAnchor.constraint(equalTo: guide.leadingAnchor),
+            tableView.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
+            tableView.bottomAnchor.constraint(equalTo: guide.bottomAnchor)
+        ])
+
+        reloadContainers()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        reloadContainers()
+    }
+
+    @objc private func onRefreshTapped() {
+        reloadContainers()
+    }
+
+    private func reloadContainers() {
+        let discovered = AppDataService.shared.discoverContainers()
+        var entries: [AppContainerEntry] = discovered.map { c in
+            let st = Hotd0gEngine.shared.inspectPath(c.rootPath)
+            let readable = ((st["readable"] as? NSNumber)?.intValue ?? 0) != 0
+            let listable = ((st["listable"] as? NSNumber)?.intValue ?? 0) != 0
+            let writable = ((st["writable"] as? NSNumber)?.intValue ?? 0) != 0
+            let accessible = c.isAccessible || readable || listable
+            let summary = "R:\(readable ? 1 : 0)/L:\(listable ? 1 : 0)/W:\(writable ? 1 : 0) • \(c.rootPath)"
+            return AppContainerEntry(
+                name: c.name,
+                rootPath: c.rootPath,
+                isAccessible: accessible,
+                statusSummary: summary
+            )
+        }
+
+        // Если AppDataService вернул пустой список, пробуем подхватить iCloud/Mobile Documents контейнеры
+        if entries.isEmpty {
+            let mobileDocsPath = "/private/var/mobile/Library/Mobile Documents"
+            let listRes = Hotd0gEngine.shared.listHotd0gPath(mobileDocsPath)
+            if let raw = listRes["entries"] as? [[String: Any]] {
+                entries = raw.compactMap { dict in
+                    let name = (dict["name"] as? String) ?? ""
+                    guard !name.isEmpty, !name.hasPrefix(".") else { return nil }
+                    let path = (dict["path"] as? String) ?? ((mobileDocsPath as NSString).appendingPathComponent(name))
+                    let readable = ((dict["readable"] as? NSNumber)?.intValue ?? 1) != 0
+                    return AppContainerEntry(
+                        name: name,
+                        rootPath: path,
+                        isAccessible: readable,
+                        statusSummary: "R:\(readable ? 1 : 0) • \(path)"
+                    )
+                }
+            }
+        }
+
+        allContainers = entries.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        applyFilter(query: searchBar.text ?? "")
+    }
+
+    private func applyFilter(query: String) {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if trimmed.isEmpty {
+            filteredContainers = allContainers
+        } else {
+            filteredContainers = allContainers.filter {
+                $0.name.lowercased().contains(trimmed) || $0.rootPath.lowercased().contains(trimmed)
+            }
+        }
+
+        let accessibleCount = allContainers.filter { $0.isAccessible }.count
+        summaryLabel.text = "Контейнеров: \(filteredContainers.count)/\(allContainers.count) • Доступно: \(accessibleCount)\nKeychain и базы TCC недоступны"
+        tableView.reloadData()
+    }
+
+    private func showActions(for entry: AppContainerEntry) {
+        let sheet = UIAlertController(
+            title: entry.name,
+            message: entry.rootPath,
+            preferredStyle: .actionSheet
+        )
+
+        sheet.addAction(UIAlertAction(title: "Открыть в файловом менеджере", style: .default) { [weak self] _ in
+            let browser = FileManagerBrowserViewController(initialPath: entry.rootPath)
+            self?.navigationController?.pushViewController(browser, animated: true)
+        })
+
+        sheet.addAction(UIAlertAction(title: "Проверить доступ (hd_status + grant)", style: .default) { [weak self] _ in
+            self?.checkAccess(for: entry)
+        })
+
+        sheet.addAction(UIAlertAction(title: "Копировать путь", style: .default) { [weak self] _ in
+            UIPasteboard.general.string = entry.rootPath
+            self?.showInfoAlert(title: "Путь скопирован", message: entry.rootPath)
+        })
+
+        sheet.addAction(UIAlertAction(title: "Отмена", style: .cancel))
+
+        if let pop = sheet.popoverPresentationController {
+            pop.sourceView = view
+            pop.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
+        }
+        present(sheet, animated: true)
+    }
+
+    private func checkAccess(for entry: AppContainerEntry) {
+        let grantRes = Hotd0gEngine.shared.grantAccess(path: entry.rootPath, route: .bookmark)
+        let statusRes = Hotd0gEngine.shared.inspectPath(entry.rootPath)
+        reloadContainers()
+        showInfoAlert(
+            title: "Диагностика: \(entry.name)",
+            message: "grant: \(grantRes)\n\nstatus: \(statusRes)"
+        )
+    }
+
+    private func showInfoAlert(title: String, message: String) {
+        let alert = UIAlertController(title: title, message: String(message.prefix(1500)), preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default))
+        present(alert, animated: true)
+    }
+
+    // MARK: - UISearchBarDelegate
+
+    func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) {
+        applyFilter(query: searchText)
+    }
+
+    func searchBarSearchButtonClicked(_ searchBar: UISearchBar) {
+        searchBar.resignFirstResponder()
+    }
+
+    // MARK: - UITableViewDataSource
+
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        filteredContainers.count
+    }
+
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: "AppContainerCell", for: indexPath)
+        let entry = filteredContainers[indexPath.row]
+
+        var config = cell.defaultContentConfiguration()
+        config.text = entry.name
+        config.textProperties.color = ToolboxTheme.textPrimary
+        config.textProperties.font = .monospacedSystemFont(ofSize: 13, weight: .semibold)
+
+        config.secondaryText = entry.statusSummary
+        config.secondaryTextProperties.color = entry.isAccessible ? .systemGreen : .systemOrange
+        config.secondaryTextProperties.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+
+        config.image = UIImage(systemName: entry.isAccessible ? "folder.badge.checkmark" : "folder.badge.questionmark")
+        config.imageProperties.tintColor = entry.isAccessible ? .systemGreen : ToolboxTheme.accentOrange
+
+        cell.contentConfiguration = config
+        cell.backgroundColor = ToolboxTheme.cardSurface
+        cell.accessoryType = .disclosureIndicator
+        return cell
+    }
+
+    // MARK: - UITableViewDelegate
+
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        searchBar.resignFirstResponder()
+        showActions(for: filteredContainers[indexPath.row])
     }
 }
 
