@@ -1,33 +1,29 @@
 import UIKit
 
-// MARK: - Shared UI Helpers
-
 private func makeStyledTextView(text: String) -> UITextView {
     let tv = UITextView()
-    tv.text = text
+    tv.backgroundColor = ToolboxTheme.cardSurface
+    tv.textColor = ToolboxTheme.textPrimary
+    tv.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
     tv.isEditable = false
-    tv.isSelectable = true
-    tv.backgroundColor = UIColor(white: 0.08, alpha: 1)
-    tv.textColor = .white
-    tv.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
     tv.layer.cornerRadius = 10
-    tv.textContainerInset = UIEdgeInsets(top: 10, left: 10, bottom: 10, right: 10)
+    tv.textContainerInset = UIEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
+    tv.text = text
+    tv.translatesAutoresizingMaskIntoConstraints = false
     return tv
 }
 
 private func attachSingleTextView(_ textView: UITextView, to view: UIView) {
-    textView.translatesAutoresizingMaskIntoConstraints = false
+    view.backgroundColor = ToolboxTheme.background
+    view.overrideUserInterfaceStyle = .dark
     view.addSubview(textView)
-    let guide = view.safeAreaLayoutGuide
     NSLayoutConstraint.activate([
-        textView.topAnchor.constraint(equalTo: guide.topAnchor, constant: 12),
-        textView.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 12),
-        textView.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -12),
-        textView.bottomAnchor.constraint(equalTo: guide.bottomAnchor, constant: -12)
+        textView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 12),
+        textView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
+        textView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
+        textView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -12)
     ])
 }
-
-// MARK: - CompatibilityDetailViewController
 
 final class CompatibilityDetailViewController: UIViewController, UITextFieldDelegate {
     private var pathField: UITextField?
@@ -39,14 +35,14 @@ final class CompatibilityDetailViewController: UIViewController, UITextFieldDele
     override func viewDidLoad() {
         super.viewDidLoad()
         title = "Совместимость Hotd0g"
-        view.backgroundColor = .black
+        view.backgroundColor = ToolboxTheme.background
 
         let field = UITextField()
         field.translatesAutoresizingMaskIntoConstraints = false
         field.borderStyle = .roundedRect
-        field.backgroundColor = UIColor(white: 0.14, alpha: 1)
-        field.textColor = .white
-        field.tintColor = .systemGreen
+        field.backgroundColor = ToolboxTheme.cardSurface
+        field.textColor = ToolboxTheme.textPrimary
+        field.tintColor = ToolboxTheme.accentOrange
         field.placeholder = "/private/var/mobile/Library или fid=<inode>"
         field.autocapitalizationType = .none
         field.autocorrectionType = .no
@@ -114,8 +110,8 @@ final class CompatibilityDetailViewController: UIViewController, UITextFieldDele
     private func makeActionButton(title: String, action: Selector) -> UIButton {
         let btn = UIButton(type: .system)
         btn.setTitle(title, for: .normal)
-        btn.setTitleColor(.white, for: .normal)
-        btn.backgroundColor = UIColor(white: 0.2, alpha: 1)
+        btn.setTitleColor(ToolboxTheme.textPrimary, for: .normal)
+        btn.backgroundColor = ToolboxTheme.cardSurface
         btn.layer.cornerRadius = 8
         btn.heightAnchor.constraint(equalToConstant: 36).isActive = true
         btn.addTarget(self, action: action, for: .touchUpInside)
@@ -225,7 +221,65 @@ final class CompatibilityDetailViewController: UIViewController, UITextFieldDele
     }
 }
 
-// MARK: - FileManagerBrowserViewController
+final class TendiesManagerViewController: UIViewController {
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "Tendies Manager"
+        let body = """
+        Модуль работы с пакетами .tendies для PosterBoard.
+
+        • Импорт и проверка целостности (SHA-256) выполняются в локальном хранилище приложения.
+        • Прямая запись в системные каталоги PosterBoard и принудительная активация без системных привилегий могут быть недоступны на текущей версии iOS.
+        """
+        attachSingleTextView(makeStyledTextView(text: body), to: view)
+    }
+}
+
+final class MobileGestaltEditorViewController: UIViewController {
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "MobileGestalt Editor"
+        let entries = MobileGestaltService.shared.defaultEntries()
+        let list = entries.map { "• \($0.key) (\($0.category)): \($0.valueDescription)" }.joined(separator: "\n")
+        let body = """
+        Доступные записи конфигурации:
+        \(list)
+
+        Примечание: изменение параметров MobileGestalt не гарантирует включение аппаратных функций без поддержки прошивки и системных сервисов.
+        """
+        attachSingleTextView(makeStyledTextView(text: body), to: view)
+    }
+}
+
+final class PasscodeCustomizerViewController: UIViewController {
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "Passcode Customizer"
+        let presets = PasscodeService.shared.catalogPresets()
+        let list = presets.map { "• \($0.name) — акцент \($0.accentHex), шрифт \($0.fontName)" }.joined(separator: "\n")
+        let body = """
+        Каталог тем и пресетов:
+        \(list)
+
+        Ограничения: приложение не перехватывает пароль, не изменяет Secure Enclave и не обходит Face ID / Touch ID.
+        """
+        attachSingleTextView(makeStyledTextView(text: body), to: view)
+    }
+}
+
+final class PreferencesEditorViewController: UIViewController {
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "Preferences Editor"
+        let body = """
+        Редактор Property List (.plist) в разрешённых директориях.
+
+        • Каждая запись проверяется на доступность пути и создаёт резервную копию с проверкой целостности.
+        • Защищённые системные директории блокируются.
+        """
+        attachSingleTextView(makeStyledTextView(text: body), to: view)
+    }
+}
 
 private struct Hotd0gEntryItem {
     let name: String
@@ -258,7 +312,7 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
     override func viewDidLoad() {
         super.viewDidLoad()
         title = (currentPath as NSString).lastPathComponent.isEmpty ? currentPath : (currentPath as NSString).lastPathComponent
-        view.backgroundColor = .black
+        view.backgroundColor = ToolboxTheme.background
 
         navigationItem.rightBarButtonItems = [
             UIBarButtonItem(barButtonSystemItem: .refresh, target: self, action: #selector(onRefreshTapped)),
@@ -267,13 +321,13 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
 
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
         statusLabel.font = .monospacedSystemFont(ofSize: 12, weight: .medium)
-        statusLabel.textColor = .systemGreen
-        statusLabel.backgroundColor = UIColor(white: 0.1, alpha: 1)
+        statusLabel.textColor = ToolboxTheme.accentOrange
+        statusLabel.backgroundColor = ToolboxTheme.cardSurface
         statusLabel.numberOfLines = 2
         statusLabel.textAlignment = .left
 
         tableView.translatesAutoresizingMaskIntoConstraints = false
-        tableView.backgroundColor = .black
+        tableView.backgroundColor = ToolboxTheme.background
         tableView.separatorColor = UIColor(white: 0.2, alpha: 1)
         tableView.dataSource = self
         tableView.delegate = self
@@ -371,7 +425,7 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
 
         if ok == 1 {
             statusBannerText = "hd_list ok=1 | \(entries.count) эл. | \(currentPath)"
-            statusLabel.textColor = .systemGreen
+            statusLabel.textColor = ToolboxTheme.accentOrange
         } else {
             let errText = (res["error"] as? String) ?? "errno=\(errnoVal)"
             statusBannerText = "hd_list ok=0 (\(errText)) | \(currentPath)"
@@ -379,6 +433,55 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
         }
         statusLabel.text = statusBannerText
         tableView.reloadData()
+    }
+
+    private func previewFile(_ item: Hotd0gEntryItem) {
+        let res = Hotd0gEngine.shared.readHotd0gFile(item.path, offset: 0, maxBytes: 4096)
+        let ok = (res["ok"] as? NSNumber)?.intValue ?? 0
+        let errnoVal = (res["errnoValue"] as? NSNumber)?.intValue ?? 0
+        let totalSize = (res["size"] as? NSNumber)?.int64Value ?? item.size
+
+        let rawData: Data?
+        let previewBody: String
+
+        if ok == 1 {
+            if let data = res["data"] as? Data {
+                rawData = data
+                if let utf8 = String(data: data, encoding: .utf8),
+                   !utf8.contains("\0") {
+                    previewBody = utf8
+                } else {
+                    let prefixBytes = data.prefix(256).map { String(format: "%02x", $0) }.joined(separator: " ")
+                    let ascii = String(bytes: data.prefix(256).map { ($0 >= 32 && $0 < 127) ? $0 : 46 }, encoding: .ascii) ?? ""
+                    previewBody = "Размер: \(totalSize) Б (прочитано \(data.count) Б)\nASCII: \(ascii)\nHEX: \(prefixBytes)"
+                }
+            } else if let str = res["data"] as? String {
+                rawData = str.data(using: .utf8)
+                previewBody = str
+            } else {
+                rawData = nil
+                previewBody = "\(res)"
+            }
+        } else {
+            rawData = nil
+            let err = (res["error"] as? String) ?? "errno=\(errnoVal)"
+            previewBody = "Ошибка чтения hd_read: \(err)\nОтвет: \(res)"
+        }
+
+        let alert = UIAlertController(
+            title: item.name,
+            message: String(previewBody.prefix(1500)),
+            preferredStyle: .alert
+        )
+
+        if ok == 1, let dataToSave = rawData, !dataToSave.isEmpty {
+            alert.addAction(UIAlertAction(title: "Бэкап в Documents", style: .default) { [weak self] _ in
+                self?.saveBackupToDocuments(fileName: item.name, data: dataToSave)
+            })
+        }
+
+        alert.addAction(UIAlertAction(title: "Закрыть", style: .cancel))
+        present(alert, animated: true)
     }
 
     private func showActionsForFile(_ item: Hotd0gEntryItem) {
@@ -430,6 +533,39 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
         present(sheet, animated: true)
     }
 
+    private func confirmDeleteFile(_ item: Hotd0gEntryItem) {
+        let alert = UIAlertController(
+            title: "Удалить файл?",
+            message: "Перед удалением будет сохранён бэкап в Hotd0gBackups:\n\(item.path)",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "Удалить", style: .destructive) { [weak self] _ in
+            self?.deleteFile(item)
+        })
+        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel))
+        present(alert, animated: true)
+    }
+
+    private func deleteFile(_ item: Hotd0gEntryItem) {
+        if let loaded = loadFileDataViaHotd0g(item: item, maxBytes: 1_048_576), !loaded.data.isEmpty {
+            saveBackupToDocuments(fileName: item.name, data: loaded.data)
+        }
+
+        do {
+            try FileManager.default.removeItem(atPath: item.path)
+            showBackupResultAlert(
+                title: "Файл удалён",
+                message: "Удалён:\n\(item.path)\nРезервная копия сохранена в Hotd0gBackups."
+            )
+            reloadDirectory(attemptAutoGrant: false)
+        } catch {
+            showBackupResultAlert(
+                title: "Ошибка удаления",
+                message: "Не удалось удалить файл:\n\(error.localizedDescription)"
+            )
+        }
+    }
+
     private func loadFileDataViaHotd0g(item: Hotd0gEntryItem, maxBytes: UInt64) -> (data: Data, totalSize: Int64)? {
         let res = Hotd0gEngine.shared.readHotd0gFile(item.path, offset: 0, maxBytes: maxBytes)
         let ok = (res["ok"] as? NSNumber)?.intValue ?? 0
@@ -450,87 +586,6 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
 
         showBackupResultAlert(title: "Нет данных", message: "Поле data пустое или имеет неподдерживаемый формат.")
         return nil
-    }
-
-    private func previewFile(_ item: Hotd0gEntryItem) {
-        let res = Hotd0gEngine.shared.readHotd0gFile(item.path, offset: 0, maxBytes: 4096)
-        let ok = (res["ok"] as? NSNumber)?.intValue ?? 0
-        let errnoVal = (res["errnoValue"] as? NSNumber)?.intValue ?? 0
-        let totalSize = (res["size"] as? NSNumber)?.int64Value ?? item.size
-
-        let rawData: Data?
-        let previewBody: String
-
-        if ok == 1 {
-            if let data = res["data"] as? Data {
-                rawData = data
-                if let utf8 = String(data: data, encoding: .utf8), !utf8.contains("\0") {
-                    previewBody = utf8
-                } else {
-                    let prefixBytes = data.prefix(256).map { String(format: "%02x", $0) }.joined(separator: " ")
-                    let ascii = String(bytes: data.prefix(256).map { ($0 >= 32 && $0 < 127) ? $0 : 46 }, encoding: .ascii) ?? ""
-                    previewBody = "Размер: \(totalSize) Б (прочитано \(data.count) Б)\nASCII: \(ascii)\nHEX: \(prefixBytes)"
-                }
-            } else if let str = res["data"] as? String {
-                rawData = str.data(using: .utf8)
-                previewBody = str
-            } else {
-                rawData = nil
-                previewBody = "\(res)"
-            }
-        } else {
-            rawData = nil
-            let err = (res["error"] as? String) ?? "errno=\(errnoVal)"
-            previewBody = "Ошибка чтения hd_read: \(err)\nОтвет: \(res)"
-        }
-
-        let alert = UIAlertController(
-            title: item.name,
-            message: String(previewBody.prefix(1500)),
-            preferredStyle: .alert
-        )
-
-        if ok == 1, let dataToSave = rawData, !dataToSave.isEmpty {
-            alert.addAction(UIAlertAction(title: "Бэкап в Documents", style: .default) { [weak self] _ in
-                self?.saveBackupToDocuments(fileName: item.name, data: dataToSave)
-            })
-        }
-
-        alert.addAction(UIAlertAction(title: "Закрыть", style: .cancel))
-        present(alert, animated: true)
-    }
-
-    private func saveBackupToDocuments(fileName: String, data: Data) {
-        let fm = FileManager.default
-        guard let docsURL = fm.urls(for: .documentDirectory, in: .userDomainMask).first else {
-            showBackupResultAlert(title: "Ошибка бэкапа", message: "Не удалось найти папку App Documents.")
-            return
-        }
-
-        let backupDir = docsURL.appendingPathComponent("Hotd0gBackups", isDirectory: true)
-        do {
-            try fm.createDirectory(at: backupDir, withIntermediateDirectories: true)
-
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.dateFormat = "yyyyMMdd_HHmmss"
-            let stamp = formatter.string(from: Date())
-
-            let safeBaseName = (fileName as NSString).lastPathComponent.replacingOccurrences(of: "/", with: "_")
-            let backupFileName = "\(stamp)_\(safeBaseName)"
-            let targetURL = backupDir.appendingPathComponent(backupFileName)
-
-            try data.write(to: targetURL, options: .atomic)
-            showBackupResultAlert(
-                title: "Бэкап сохранён",
-                message: "Файл сохранён (\(data.count) Б):\nHotd0gBackups/\(backupFileName)"
-            )
-        } catch {
-            showBackupResultAlert(
-                title: "Ошибка записи",
-                message: "Не удалось сохранить бэкап: \(error.localizedDescription)"
-            )
-        }
     }
 
     private func shareFile(_ item: Hotd0gEntryItem) {
@@ -694,45 +749,6 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
         present(alert, animated: true)
     }
 
-    private func confirmDeleteFile(_ item: Hotd0gEntryItem) {
-        let alert = UIAlertController(
-            title: "Удалить файл?",
-            message: "Перед удалением будет сохранён бэкап в Hotd0gBackups:\n\(item.path)",
-            preferredStyle: .alert
-        )
-        alert.addAction(UIAlertAction(title: "Удалить", style: .destructive) { [weak self] _ in
-            self?.deleteFile(item)
-        })
-        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel))
-        present(alert, animated: true)
-    }
-
-    private func deleteFile(_ item: Hotd0gEntryItem) {
-        if let loaded = loadFileDataViaHotd0g(item: item, maxBytes: 1_048_576), !loaded.data.isEmpty {
-            saveBackupToDocuments(fileName: item.name, data: loaded.data)
-        }
-
-        do {
-            try FileManager.default.removeItem(atPath: item.path)
-            showBackupResultAlert(
-                title: "Файл удалён",
-                message: "Удалён:\n\(item.path)\nРезервная копия сохранена в Hotd0gBackups."
-            )
-            reloadDirectory(attemptAutoGrant: false)
-        } catch {
-            showBackupResultAlert(
-                title: "Ошибка удаления",
-                message: "Не удалось удалить файл:\n\(error.localizedDescription)"
-            )
-        }
-    }
-
-    private func showBackupResultAlert(title: String, message: String) {
-        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "OK", style: .default))
-        present(alert, animated: true)
-    }
-
     private static func parseHexString(_ hex: String) -> Data? {
         let cleaned = hex.components(separatedBy: CharacterSet.alphanumerics.inverted).joined()
         guard cleaned.count % 2 == 0 else { return nil }
@@ -748,7 +764,45 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
         return data
     }
 
-    // MARK: - UITableViewDataSource
+    private func saveBackupToDocuments(fileName: String, data: Data) {
+        let fm = FileManager.default
+        guard let docsURL = fm.urls(for: .documentDirectory, in: .userDomainMask).first else {
+            showBackupResultAlert(title: "Ошибка бэкапа", message: "Не удалось найти папку App Documents.")
+            return
+        }
+
+        let backupDir = docsURL.appendingPathComponent("Hotd0gBackups", isDirectory: true)
+        do {
+            try fm.createDirectory(at: backupDir, withIntermediateDirectories: true)
+
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.dateFormat = "yyyyMMdd_HHmmss"
+            let stamp = formatter.string(from: Date())
+
+            let safeBaseName = (fileName as NSString).lastPathComponent
+                .replacingOccurrences(of: "/", with: "_")
+            let backupFileName = "\(stamp)_\(safeBaseName)"
+            let targetURL = backupDir.appendingPathComponent(backupFileName)
+
+            try data.write(to: targetURL, options: .atomic)
+            showBackupResultAlert(
+                title: "Бэкап сохранён",
+                message: "Файл сохранён (\(data.count) Б):\nHotd0gBackups/\(backupFileName)"
+            )
+        } catch {
+            showBackupResultAlert(
+                title: "Ошибка записи",
+                message: "Не удалось сохранить бэкап: \(error.localizedDescription)"
+            )
+        }
+    }
+
+    private func showBackupResultAlert(title: String, message: String) {
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default))
+        present(alert, animated: true)
+    }
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         entries.count
@@ -760,21 +814,19 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
         var config = cell.defaultContentConfiguration()
         let prefix = item.isDir ? "[DIR] " : "[FILE] "
         config.text = prefix + item.name
-        config.textProperties.color = item.isDir ? .systemCyan : .white
+        config.textProperties.color = item.isDir ? .systemCyan : ToolboxTheme.textPrimary
         config.textProperties.font = .monospacedSystemFont(ofSize: 14, weight: item.isDir ? .semibold : .regular)
 
         let rwTag = "R:\(item.readable ? "1" : "0")/W:\(item.writable ? "1" : "0")"
         config.secondaryText = "\(item.modeString) • \(item.size) Б • \(rwTag)"
-        config.secondaryTextProperties.color = .lightGray
+        config.secondaryTextProperties.color = .secondaryLabel
         config.secondaryTextProperties.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
 
         cell.contentConfiguration = config
-        cell.backgroundColor = .black
+        cell.backgroundColor = ToolboxTheme.cardSurface
         cell.accessoryType = item.isDir ? .disclosureIndicator : .none
         return cell
     }
-
-    // MARK: - UITableViewDelegate
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
@@ -785,5 +837,55 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
         } else {
             showActionsForFile(item)
         }
+    }
+}
+
+final class AppDataManagerViewController: UIViewController {
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "App Data Manager"
+        let containers = AppDataService.shared.discoverContainers()
+        let lines = containers.map { c in
+            "• \(c.name) [доступ: \(c.isAccessible ? "да" : "нет")]\n  \(c.rootPath)"
+        }.joined(separator: "\n")
+        let body = """
+        Обнаруженные контейнеры:
+        \(lines)
+
+        Keychain и базы TCC недоступны.
+        """
+        attachSingleTextView(makeStyledTextView(text: body), to: view)
+    }
+}
+
+final class BackupRestoreViewController: UIViewController {
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "Backup & Restore"
+        let backups = BackupService.shared.listBackups()
+        let lines = backups.map { b in
+            "• \(b.label) — файлов: \(b.items.count)"
+        }
+        let body = """
+        Сохранено резервных копий: \(backups.count)
+
+        \(lines.isEmpty ? "Резервных копий пока нет." : lines.joined(separator: "\n"))
+        """
+        attachSingleTextView(makeStyledTextView(text: body), to: view)
+    }
+}
+
+final class ToolboxSettingsViewController: UIViewController {
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "Settings"
+        let engine = Hotd0gEngine.shared
+        let body = """
+        Hotd0g Toolbox
+        Версия ОС: \(engine.osVersionString)
+        Архитектура: \(engine.architectureName)
+        Состояние движка: \(engine.lastInitializationMessage)
+        """
+        attachSingleTextView(makeStyledTextView(text: body), to: view)
     }
 }
