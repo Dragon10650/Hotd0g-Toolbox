@@ -26,9 +26,13 @@ private func attachSingleTextView(_ textView: UITextView, to view: UIView) {
 }
 
     private func parseEntries(_ rawEntries: [[String: Any]], basePath: String) -> [Hotd0gEntryItem] {
-        let parsed: [Hotd0gEntryItem] = rawEntries.compactMap { dict in
+        var parsed: [Hotd0gEntryItem] = []
+        parsed.reserveCapacity(rawEntries.count)
+
+        for dict in rawEntries {
             let name = (dict["name"] as? String) ?? ""
-            guard !name.isEmpty else { return nil as Hotd0gEntryItem? }
+            if name.isEmpty { continue }
+
             let path = (dict["path"] as? String) ?? ((basePath as NSString).appendingPathComponent(name))
             let isDir = ((dict["isDir"] as? NSNumber)?.intValue ?? 0) != 0
             let size = (dict["size"] as? NSNumber)?.int64Value ?? 0
@@ -36,7 +40,7 @@ private func attachSingleTextView(_ textView: UITextView, to view: UIView) {
             let readable = ((dict["readable"] as? NSNumber)?.intValue ?? 1) != 0
             let writable = ((dict["writable"] as? NSNumber)?.intValue ?? 0) != 0
 
-            return Hotd0gEntryItem(
+            let item = Hotd0gEntryItem(
                 name: name,
                 path: path,
                 isDirectory: isDir,
@@ -45,14 +49,18 @@ private func attachSingleTextView(_ textView: UITextView, to view: UIView) {
                 isReadable: readable,
                 isWritable: writable
             )
+            parsed.append(item)
         }
 
-        return parsed.sorted { lhs, rhs in
-            if lhs.isDirectory != rhs.isDirectory { return lhs.isDirectory && !rhs.isDirectory }
+        parsed.sort { (lhs: Hotd0gEntryItem, rhs: Hotd0gEntryItem) -> Bool in
+            if lhs.isDirectory != rhs.isDirectory {
+                return lhs.isDirectory && !rhs.isDirectory
+            }
             return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
         }
-    }
 
+        return parsed
+    }
 
 final class CompatibilityDetailViewController: UIViewController, UITextFieldDelegate {
     private var pathField: UITextField?
