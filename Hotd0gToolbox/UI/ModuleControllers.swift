@@ -25,6 +25,42 @@ private func attachSingleTextView(_ textView: UITextView, to view: UIView) {
     ])
 }
 
+private struct BrowserEntry {
+        let name: String
+        let path: String
+        let isDir: Bool
+        let size: Int64
+        let modeString: String
+        let readable: Bool
+        let writable: Bool
+    }
+
+    private func parseEntries(_ rawEntries: [[String: Any]], basePath: String) -> [BrowserEntry] {
+        rawEntries.compactMap { dict in
+            let name = (dict["name"] as? String) ?? ""
+            guard !name.isEmpty else { return nil }
+            let path = (dict["path"] as? String) ?? ((basePath as NSString).appendingPathComponent(name))
+            let isDir = ((dict["isDir"] as? NSNumber)?.intValue ?? 0) != 0
+            let size = (dict["size"] as? NSNumber)?.int64Value ?? 0
+            let modeString = (dict["modeString"] as? String) ?? (isDir ? "drwxr-xr-x" : "-rw-r--r--")
+            let readable = ((dict["readable"] as? NSNumber)?.intValue ?? 1) != 0
+            let writable = ((dict["writable"] as? NSNumber)?.intValue ?? 0) != 0
+            return BrowserEntry(
+                name: name,
+                path: path,
+                isDir: isDir,
+                size: size,
+                modeString: modeString,
+                readable: readable,
+                writable: writable
+            )
+        }
+        .sorted { lhs, rhs in
+            if lhs.isDir != rhs.isDir { return lhs.isDir && !rhs.isDir }
+            return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+        }
+    }
+
 final class CompatibilityDetailViewController: UIViewController, UITextFieldDelegate {
     private var pathField: UITextField?
     private var textView: UITextView?
@@ -458,42 +494,6 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
                 return
             }
         }
-
-        private struct BrowserEntry {
-        let name: String
-        let path: String
-        let isDir: Bool
-        let size: Int64
-        let modeString: String
-        let readable: Bool
-        let writable: Bool
-    }
-
-    private func parseEntries(_ rawEntries: [[String: Any]], basePath: String) -> [BrowserEntry] {
-        rawEntries.compactMap { dict in
-            let name = (dict["name"] as? String) ?? ""
-            guard !name.isEmpty else { return nil }
-            let path = (dict["path"] as? String) ?? ((basePath as NSString).appendingPathComponent(name))
-            let isDir = ((dict["isDir"] as? NSNumber)?.intValue ?? 0) != 0
-            let size = (dict["size"] as? NSNumber)?.int64Value ?? 0
-            let modeString = (dict["modeString"] as? String) ?? (isDir ? "drwxr-xr-x" : "-rw-r--r--")
-            let readable = ((dict["readable"] as? NSNumber)?.intValue ?? 1) != 0
-            let writable = ((dict["writable"] as? NSNumber)?.intValue ?? 0) != 0
-            return BrowserEntry(
-                name: name,
-                path: path,
-                isDir: isDir,
-                size: size,
-                modeString: modeString,
-                readable: readable,
-                writable: writable
-            )
-        }
-        .sorted { lhs, rhs in
-            if lhs.isDir != rhs.isDir { return lhs.isDir && !rhs.isDir }
-            return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
-        }
-    }
 
         entries = []
         statusLabel.textColor = .systemRed
