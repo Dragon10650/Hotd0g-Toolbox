@@ -43,21 +43,22 @@ private func attachSingleTextView(_ textView: UITextView, to view: UIView) {
             let item = Hotd0gEntryItem(
                 name: name,
                 path: path,
-                isDirectory: isDir,
+                isDir: isDir,
                 size: size,
                 modeString: modeString,
-                isReadable: readable,
-                isWritable: writable
+                readable: readable,
+                writable: writable
             )
             parsed.append(item)
         }
 
         parsed.sort { (lhs: Hotd0gEntryItem, rhs: Hotd0gEntryItem) -> Bool in
-            if lhs.isDirectory != rhs.isDirectory {
-                return lhs.isDirectory && !rhs.isDirectory
+            if lhs.isDir != rhs.isDir {
+                return lhs.isDir && !rhs.isDir
             }
             return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
         }
+
 
         return parsed
     }
