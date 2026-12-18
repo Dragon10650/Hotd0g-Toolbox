@@ -415,10 +415,6 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
     private var isReloadingDirectory = false
     private var lastDirectoryErrorText: String?
 
-       private var attemptedGrantPaths = Set<String>()
-    private var isReloadingDirectory = false
-    private var lastDirectoryErrorText: String?
-
     private func canonicalPath(_ rawPath: String) -> String {
         let trimmed = (rawPath as NSString).standardizingPath
         if trimmed == "/var/mobile" { return "/private/var/mobile" }
