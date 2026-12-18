@@ -373,68 +373,98 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
         present(alert, animated: true)
     }
 
-    private func reloadDirectory(attemptAutoGrant: Bool) {
-        let st = Hotd0gEngine.shared.inspectPath(currentPath)
-        let listable = (st["listable"] as? NSNumber)?.intValue ?? 0
-        let readable = (st["readable"] as? NSNumber)?.intValue ?? 0
+    private var attemptedGrantPaths = Set<String>()
+    private var isReloadingDirectory = false
+    private var lastDirectoryErrorText: String?
 
-        if attemptAutoGrant && (listable == 0 || readable == 0) {
-            if currentPath.hasPrefix("/private/var/mobile/Media") || currentPath.hasPrefix("/var/mobile/Media") {
-                _ = Hotd0gEngine.shared.grantAccess(path: currentPath, route: .photosProvider)
-            } else if currentPath.contains("Mobile Documents") {
-                _ = Hotd0gEngine.shared.grantAccess(path: currentPath, route: .bookmark)
-            }
+    private func canonicalPath(_ rawPath: String) -> String {
+        let trimmed = (rawPath as NSString).standardizingPath
+        if trimmed == "/var/mobile" { return "/private/var/mobile" }
+        if trimmed.hasPrefix("/var/mobile/") {
+            return "/private" + trimmed
         }
-
-        let res = Hotd0gEngine.shared.listHotd0gPath(currentPath)
-        let ok = (res["ok"] as? NSNumber)?.intValue ?? 0
-        let errnoVal = (res["errnoValue"] as? NSNumber)?.intValue ?? 0
-        let rawEntries = res["entries"] as? [[String: Any]] ?? []
-
-        let parsed: [Hotd0gEntryItem] = rawEntries.compactMap { dict in
-            let name = (dict["name"] as? String) ?? ""
-            let path: String
-            if let p = dict["path"] as? String, !p.isEmpty {
-                path = p
-            } else if !name.isEmpty {
-                path = (currentPath as NSString).appendingPathComponent(name)
-            } else {
-                return nil
-            }
-            let displayName = name.isEmpty ? ((path as NSString).lastPathComponent) : name
-            let isDir = ((dict["isDir"] as? NSNumber)?.intValue ?? 0) != 0
-            let size = (dict["size"] as? NSNumber)?.int64Value ?? 0
-            let modeStr = (dict["modeString"] as? String) ?? (isDir ? "dir" : "file")
-            let r = ((dict["readable"] as? NSNumber)?.intValue ?? 1) != 0
-            let w = ((dict["writable"] as? NSNumber)?.intValue ?? 0) != 0
-            return Hotd0gEntryItem(
-                name: displayName,
-                path: path,
-                isDir: isDir,
-                size: size,
-                modeString: modeStr,
-                readable: r,
-                writable: w
-            )
-        }
-
-        entries = parsed.sorted { lhs, rhs in
-            if lhs.isDir != rhs.isDir { return lhs.isDir && !rhs.isDir }
-            return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
-        }
-
-        if ok == 1 {
-            statusBannerText = "hd_list ok=1 | \(entries.count) эл. | \(currentPath)"
-            statusLabel.textColor = ToolboxTheme.accentOrange
-        } else {
-            let errText = (res["error"] as? String) ?? "errno=\(errnoVal)"
-            statusBannerText = "hd_list ok=0 (\(errText)) | \(currentPath)"
-            statusLabel.textColor = .systemOrange
-        }
-        statusLabel.text = statusBannerText
-        tableView.reloadData()
+        return trimmed
     }
 
+    func reloadDirectory(attemptAutoGrant: Bool = true, allowMobileDocsFallback: Bool = true) {
+        guard !isReloadingDirectory else { return }
+        isReloadingDirectory = true
+        defer { isReloadingDirectory = false }
+
+        let engine = Hotd0gEngine.shared
+        let targetPath = canonicalPath(currentPath)
+        currentPath = targetPath
+        title = (targetPath as NSString).lastPathComponent.isEmpty ? "/" : (targetPath as NSString).lastPathComponent
+
+        var status = engine.inspectPath(targetPath)
+        var listable = ((status["listable"] as? NSNumber)?.intValue ?? 0) != 0
+        var readable = ((status["readable"] as? NSNumber)?.intValue ?? 0) != 0
+        var grantStage = "none"
+        var grantError = ""
+
+        // Один авто-grant на путь за сессию, чтобы не зацикливать EPERM в viewWillAppear
+        if attemptAutoGrant && (!listable && !readable) && !attemptedGrantPaths.contains(targetPath) {
+            attemptedGrantPaths.insert(targetPath)
+            let grantRes = engine.grantAccess(path: targetPath, route: .bookmark)
+            grantStage = (grantRes["stage"] as? String) ?? "unknown"
+            grantError = (grantRes["error"] as? String) ?? ""
+            status = engine.inspectPath(targetPath)
+            listable = ((status["listable"] as? NSNumber)?.intValue ?? 0) != 0
+            readable = ((status["readable"] as? NSNumber)?.intValue ?? 0) != 0
+        }
+
+        let listRes = engine.listHotd0gPath(targetPath)
+        let ok = ((listRes["ok"] as? NSNumber)?.intValue ?? 0) != 0
+        let errnoValue = (listRes["errnoValue"] as? NSNumber)?.intValue ?? 0
+
+        if ok, let rawEntries = listRes["entries"] as? [[String: Any]] {
+            entries = parseEntries(rawEntries, basePath: targetPath)
+            lastDirectoryErrorText = nil
+            statusLabel.textColor = ToolboxTheme.accentGreen
+            statusLabel.text = "ok=1 errno=\(errnoValue) • \(entries.count) эл. • \(targetPath)"
+            tableView.reloadData()
+            return
+        }
+
+        // Фиксируем точный лог отказа без сброса currentPath в /private/var/mobile/Media
+        let statusErrno = (status["errnoValue"] as? NSNumber)?.intValue ?? 0
+        let diag = [
+            "path=\(targetPath)",
+            "ok=\(ok ? 1 : 0)",
+            "errno=\(errnoValue)",
+            "st_errno=\(statusErrno)",
+            "R:\(readable ? 1 : 0)/L:\(listable ? 1 : 0)",
+            grantStage != "none" ? "grant_stage=\(grantStage)" : nil,
+            !grantError.isEmpty ? "grant_err=\(grantError)" : nil
+        ].compactMap { $0 }.joined(separator: " • ")
+
+        lastDirectoryErrorText = diag
+        NSLog("[Hotd0gFM] list failed: %@", diag)
+
+        // Fallback для корня Library -> /private/var/mobile/Library/Mobile Documents
+        let mobileDocsPath = "/private/var/mobile/Library/Mobile Documents"
+        if allowMobileDocsFallback && targetPath == "/private/var/mobile/Library" {
+            let docsList = engine.listHotd0gPath(mobileDocsPath)
+            let docsOk = ((docsList["ok"] as? NSNumber)?.intValue ?? 0) != 0
+            let docsErrno = (docsList["errnoValue"] as? NSNumber)?.intValue ?? 0
+
+            if docsOk, let rawDocs = docsList["entries"] as? [[String: Any]] {
+                currentPath = mobileDocsPath
+                title = "Mobile Documents"
+                entries = parseEntries(rawDocs, basePath: mobileDocsPath)
+                statusLabel.textColor = ToolboxTheme.accentOrange
+                statusLabel.text = "Fallback MobileDocs (ok=\(docsOk ? 1 : 0) errno=\(docsErrno)) • \(diag)"
+                tableView.reloadData()
+                return
+            }
+        }
+
+        entries = []
+        statusLabel.textColor = .systemRed
+        statusLabel.text = diag
+        tableView.reloadData()
+    }
+    
     private func previewFile(_ item: Hotd0gEntryItem) {
         let res = Hotd0gEngine.shared.readHotd0gFile(item.path, offset: 0, maxBytes: 4096)
         let ok = (res["ok"] as? NSNumber)?.intValue ?? 0
