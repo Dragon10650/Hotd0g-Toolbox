@@ -25,17 +25,7 @@ private func attachSingleTextView(_ textView: UITextView, to view: UIView) {
     ])
 }
 
-private struct BrowserEntry {
-        let name: String
-        let path: String
-        let isDir: Bool
-        let size: Int64
-        let modeString: String
-        let readable: Bool
-        let writable: Bool
-    }
-
-    private func parseEntries(_ rawEntries: [[String: Any]], basePath: String) -> [BrowserEntry] {
+    private func parseEntries(_ rawEntries: [[String: Any]], basePath: String) -> [Hotd0gEntryItem] {
         rawEntries.compactMap { dict in
             let name = (dict["name"] as? String) ?? ""
             guard !name.isEmpty else { return nil }
@@ -45,18 +35,20 @@ private struct BrowserEntry {
             let modeString = (dict["modeString"] as? String) ?? (isDir ? "drwxr-xr-x" : "-rw-r--r--")
             let readable = ((dict["readable"] as? NSNumber)?.intValue ?? 1) != 0
             let writable = ((dict["writable"] as? NSNumber)?.intValue ?? 0) != 0
-            return BrowserEntry(
+
+            // Вариант А: если у Hotd0gEntryItem есть инициализатор со всеми полями
+            return Hotd0gEntryItem(
                 name: name,
                 path: path,
-                isDir: isDir,
+                isDirectory: isDir,
                 size: size,
                 modeString: modeString,
-                readable: readable,
-                writable: writable
+                isReadable: readable,
+                isWritable: writable
             )
         }
         .sorted { lhs, rhs in
-            if lhs.isDir != rhs.isDir { return lhs.isDir && !rhs.isDir }
+            if lhs.isDirectory != rhs.isDirectory { return lhs.isDirectory && !rhs.isDirectory }
             return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
         }
     }
