@@ -415,6 +415,10 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
     private var isReloadingDirectory = false
     private var lastDirectoryErrorText: String?
 
+       private var attemptedGrantPaths = Set<String>()
+    private var isReloadingDirectory = false
+    private var lastDirectoryErrorText: String?
+
     private func canonicalPath(_ rawPath: String) -> String {
         let trimmed = (rawPath as NSString).standardizingPath
         if trimmed == "/var/mobile" { return "/private/var/mobile" }
@@ -422,6 +426,46 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
             return "/private" + trimmed
         }
         return trimmed
+    }
+
+    private func isMediaTreePath(_ path: String) -> Bool {
+        path == "/private/var/mobile/Media" || path.hasPrefix("/private/var/mobile/Media/")
+    }
+
+    private func listViaFileManagerFallback(at path: String) -> [Hotd0gEntryItem]? {
+        let fm = FileManager.default
+        guard let names = try? fm.contentsOfDirectory(atPath: path) else { return nil }
+
+        var items: [Hotd0gEntryItem] = []
+        items.reserveCapacity(names.count)
+
+        for name in names {
+            let fullPath = (path as NSString).appendingPathComponent(name)
+            let attrs = (try? fm.attributesOfItem(atPath: fullPath)) ?? [:]
+            let fileType = attrs[.type] as? FileAttributeType
+            let isDir = fileType == .typeDirectory
+            let size = (attrs[.size] as? NSNumber)?.int64Value ?? 0
+            let posix = (attrs[.posixPermissions] as? NSNumber)?.intValue ?? (isDir ? 0o755 : 0o644)
+            let modeString = String(format: "%@%03o", isDir ? "d" : "-", posix & 0o777)
+
+            items.append(
+                Hotd0gEntryItem(
+                    name: name,
+                    path: fullPath,
+                    isDir: isDir,
+                    size: size,
+                    modeString: modeString,
+                    readable: fm.isReadableFile(atPath: fullPath),
+                    writable: fm.isWritableFile(atPath: fullPath)
+                )
+            )
+        }
+
+        items.sort { (lhs: Hotd0gEntryItem, rhs: Hotd0gEntryItem) -> Bool in
+            if lhs.isDir != rhs.isDir { return lhs.isDir && !rhs.isDir }
+            return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+        }
+        return items
     }
 
     func reloadDirectory(attemptAutoGrant: Bool = true, allowMobileDocsFallback: Bool = true) {
@@ -432,7 +476,8 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
         let engine = Hotd0gEngine.shared
         let targetPath = canonicalPath(currentPath)
         currentPath = targetPath
-        title = (targetPath as NSString).lastPathComponent.isEmpty ? "/" : (targetPath as NSString).lastPathComponent
+        let lastComponent = (targetPath as NSString).lastPathComponent
+        title = lastComponent.isEmpty ? "/" : lastComponent
 
         var status = engine.inspectPath(targetPath)
         var listable = ((status["listable"] as? NSNumber)?.intValue ?? 0) != 0
@@ -440,7 +485,6 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
         var grantStage = "none"
         var grantError = ""
 
-        // Один авто-grant на путь за сессию, чтобы не зацикливать EPERM в viewWillAppear
         if attemptAutoGrant && (!listable && !readable) && !attemptedGrantPaths.contains(targetPath) {
             attemptedGrantPaths.insert(targetPath)
             let grantRes = engine.grantAccess(path: targetPath, route: .bookmark)
@@ -458,13 +502,23 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
         if ok, let rawEntries = listRes["entries"] as? [[String: Any]] {
             entries = parseEntries(rawEntries, basePath: targetPath)
             lastDirectoryErrorText = nil
-            statusLabel.textColor = ToolboxTheme.accentOrange
+            statusLabel.textColor = .systemGreen
             statusLabel.text = "ok=1 errno=\(errnoValue) • \(entries.count) эл. • \(targetPath)"
             tableView.reloadData()
             return
         }
 
-        // Фиксируем точный лог отказа без сброса currentPath в /private/var/mobile/Media
+        // Регрессионный fallback для /private/var/mobile/Media и подпапок (включая DCIM)
+        if isMediaTreePath(targetPath), (readable || listable || FileManager.default.isReadableFile(atPath: targetPath)),
+           let fmItems = listViaFileManagerFallback(at: targetPath) {
+            entries = fmItems
+            lastDirectoryErrorText = nil
+            statusLabel.textColor = ToolboxTheme.accentOrange
+            statusLabel.text = "fm_fallback (hd_ok=\(ok ? 1 : 0) errno=\(errnoValue)) • \(entries.count) эл. • \(targetPath)"
+            tableView.reloadData()
+            return
+        }
+
         let statusErrno = (status["errnoValue"] as? NSNumber)?.intValue ?? 0
         let diag = [
             "path=\(targetPath)",
@@ -502,6 +556,7 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
         statusLabel.text = diag
         tableView.reloadData()
     }
+
     
     private func previewFile(_ item: Hotd0gEntryItem) {
         let res = Hotd0gEngine.shared.readHotd0gFile(item.path, offset: 0, maxBytes: 4096)
