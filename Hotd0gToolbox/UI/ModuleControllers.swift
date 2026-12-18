@@ -26,9 +26,9 @@ private func attachSingleTextView(_ textView: UITextView, to view: UIView) {
 }
 
     private func parseEntries(_ rawEntries: [[String: Any]], basePath: String) -> [Hotd0gEntryItem] {
-        rawEntries.compactMap { dict in
+        let parsed: [Hotd0gEntryItem] = rawEntries.compactMap { dict in
             let name = (dict["name"] as? String) ?? ""
-            guard !name.isEmpty else { return nil }
+            guard !name.isEmpty else { return nil as Hotd0gEntryItem? }
             let path = (dict["path"] as? String) ?? ((basePath as NSString).appendingPathComponent(name))
             let isDir = ((dict["isDir"] as? NSNumber)?.intValue ?? 0) != 0
             let size = (dict["size"] as? NSNumber)?.int64Value ?? 0
@@ -36,7 +36,6 @@ private func attachSingleTextView(_ textView: UITextView, to view: UIView) {
             let readable = ((dict["readable"] as? NSNumber)?.intValue ?? 1) != 0
             let writable = ((dict["writable"] as? NSNumber)?.intValue ?? 0) != 0
 
-            // Вариант А: если у Hotd0gEntryItem есть инициализатор со всеми полями
             return Hotd0gEntryItem(
                 name: name,
                 path: path,
@@ -47,11 +46,13 @@ private func attachSingleTextView(_ textView: UITextView, to view: UIView) {
                 isWritable: writable
             )
         }
-        .sorted { lhs, rhs in
+
+        return parsed.sorted { lhs, rhs in
             if lhs.isDirectory != rhs.isDirectory { return lhs.isDirectory && !rhs.isDirectory }
             return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
         }
     }
+
 
 final class CompatibilityDetailViewController: UIViewController, UITextFieldDelegate {
     private var pathField: UITextField?
