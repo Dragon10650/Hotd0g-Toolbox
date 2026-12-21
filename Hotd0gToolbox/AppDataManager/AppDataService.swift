@@ -171,26 +171,46 @@ final class AppDataService {
         return bundleID
     }
 
-    private func resolveAppName(
-        containerPath: String,
-        uuid: String,
-        engine: Hotd0gEngine,
-        namesByBundleID: [String: String]
-    ) -> String {
-        let overrides = UserDefaults.standard.dictionary(forKey: "Hotd0gBundleNameOverrides") as? [String: String] ?? [:]
+private func resolveAppName(
+    containerPath: String,
+    uuid: String,
+    engine: Hotd0gEngine,
+    namesByBundleID: [String: String]
+) -> String {
+    let overrides = UserDefaults.standard.dictionary(forKey: "Hotd0gBundleNameOverrides") as? [String: String] ?? [:]
 
-        if let bundleID = metadataBundleID(containerPath: containerPath, engine: engine) {
-            if let appName = namesByBundleID[bundleID], !appName.isEmpty {
-                return appName
-            }
-            if let customName = overrides[bundleID], !customName.isEmpty {
-                return customName
-            }
-            return bundleID
-        }
-
-        return "container - \(uuid)"
+    if let directOverride = overrides[uuid] ?? overrides[containerPath], !directOverride.isEmpty {
+        return directOverride
     }
+
+    if let bundleID = metadataBundleID(containerPath: containerPath, engine: engine) {
+        if let appName = namesByBundleID[bundleID], !appName.isEmpty {
+            return appName
+        }
+        if let customName = overrides[bundleID], !customName.isEmpty {
+            return customName
+        }
+        return bundleID
+    }
+
+    // Попытка найти подсказку в читаемых подпапках (например, для LiveContainer)
+    let candidateDirs = [
+        (containerPath as NSString).appendingPathComponent("Documents"),
+        (containerPath as NSString).appendingPathComponent("Library")
+    ]
+    for dir in candidateDirs {
+        let list = engine.listHotd0gPath(dir)
+        let entries = (list["entries"] as? [[String: Any]]) ?? []
+        if let appEntry = entries.compactMap({ $0["name"] as? String }).first(where: { $0.hasSuffix(".app") }) {
+            let cleanName = (appEntry as NSString).deletingPathExtension
+            if !cleanName.isEmpty {
+                return cleanName
+            }
+        }
+    }
+
+    return "container - \(uuid)"
+}
 
     private func loadInstalledAppNames(engine: Hotd0gEngine) -> [String: String] {
         let bundlesRoot = "/private/var/containers/Bundle/Application"
