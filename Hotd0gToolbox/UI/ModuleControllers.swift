@@ -63,6 +63,49 @@ private func attachSingleTextView(_ textView: UITextView, to view: UIView) {
         return parsed
     }
 
+final class Hotd0gLogStore {
+    static let shared = Hotd0gLogStore()
+    private let queue = DispatchQueue(label: "hotd0g.compat.log")
+
+    let logURL: URL = {
+        let fm = FileManager.default
+        let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        let dir = base.appendingPathComponent("Hotd0gLogs", isDirectory: true)
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("hotd0g-compat.log")
+    }()
+
+    func append(_ line: String) {
+        let formatter = ISO8601DateFormatter()
+        let entry = "[\(formatter.string(from: Date()))] \(line)\n"
+        guard let data = entry.data(using: .utf8) else { return }
+
+        queue.async {
+            let fm = FileManager.default
+            if fm.fileExists(atPath: self.logURL.path) {
+                if let handle = try? FileHandle(forWritingTo: self.logURL) {
+                    defer { try? handle.close() }
+                    _ = try? handle.seekToEnd()
+                    try? handle.write(contentsOf: data)
+                }
+            } else {
+                try? data.write(to: self.logURL, options: .atomic)
+            }
+        }
+    }
+
+    func readAll() -> String {
+        (try? String(contentsOf: logURL, encoding: .utf8)) ?? ""
+    }
+
+    func deleteAll() throws {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: logURL.path) {
+            try fm.removeItem(at: logURL)
+        }
+    }
+}
+
 final class CompatibilityDetailViewController: UIViewController, UITextFieldDelegate {
     private var pathField: UITextField?
     private var textView: UITextView?
@@ -219,6 +262,25 @@ final class CompatibilityDetailViewController: UIViewController, UITextFieldDele
         let target = currentTarget()
         let res = Hotd0gEngine.shared.readHotd0gFile(target, offset: 0, maxBytes: 512)
         appendLog("hd_read(\(target)) -> \(res)")
+    }
+
+    @objc private func exportLogsTapped() {
+        let text = Hotd0gLogStore.shared.readAll()
+        let exportURL = FileManager.default.temporaryDirectory.appendingPathComponent("hotd0g-compat.log")
+        try? text.data(using: .utf8)?.write(to: exportURL, options: .atomic)
+
+        let vc = UIActivityViewController(activityItems: [exportURL], applicationActivities: nil)
+        present(vc, animated: true)
+    }
+
+    @objc private func deleteLogsTapped() {
+        do {
+            try Hotd0gLogStore.shared.deleteAll()
+            logTextView.text = ""
+            statusLabel.text = "Логи удалены"
+        } catch {
+            statusLabel.text = "Ошибка удаления: \(error.localizedDescription)"
+        }
     }
 
     private func renderReport(connectInfo: [String: Any]?, identityInfo: [String: Any]?) {
@@ -481,15 +543,64 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
         var grantStage = "none"
         var grantError = ""
 
-        if attemptAutoGrant && (!listable && !readable) && !attemptedGrantPaths.contains(targetPath) {
-            attemptedGrantPaths.insert(targetPath)
-            let grantRes = engine.grantAccess(path: targetPath, route: .bookmark)
-            grantStage = (grantRes["stage"] as? String) ?? "unknown"
-            grantError = (grantRes["error"] as? String) ?? ""
-            status = engine.inspectPath(targetPath)
-            listable = ((status["listable"] as? NSNumber)?.intValue ?? 0) != 0
-            readable = ((status["readable"] as? NSNumber)?.intValue ?? 0) != 0
+        private func isAlreadyAccessible(path: String, status: [String: Any]) -> Bool {
+        let readable = ((status["readable"] as? NSNumber)?.intValue ?? 0) != 0
+        let listable = ((status["listable"] as? NSNumber)?.intValue ?? 0) != 0
+        if readable || listable { return true }
+        var isDir: ObjCBool = false
+        if FileManager.default.fileExists(atPath: path, isDirectory: &isDir) {
+            return FileManager.default.isReadableFile(atPath: path)
         }
+        return false
+    }
+
+    private func needsPhotosGrant(path: String) -> Bool {
+        path == "/private/var/mobile/Media" || path.hasPrefix("/private/var/mobile/Media/") ||
+        path == "/private/var/mobile/Containers" || path.hasPrefix("/private/var/mobile/Containers/")
+    }
+
+    private func ensureAccessIfNeeded(engine: Hotd0gEngine, path: String) -> (ok: Bool, summary: String) {
+        let initialStatus = engine.inspectPath(path)
+        if isAlreadyAccessible(path: path, status: initialStatus) {
+            return (true, "direct_ok")
+        }
+
+        // Если уже пробовали на этом пути, не зацикливаем viewWillAppear
+        guard !attemptedGrantPaths.contains(path) else {
+            return (false, "already_attempted")
+        }
+        attemptedGrantPaths.insert(path)
+
+        var notes: [String] = []
+        let grantRes = engine.grantAccess(path: path, route: .bookmark)
+        let gStage = (grantRes["stage"] as? String) ?? "bookmark"
+        let gErr = (grantRes["error"] as? String) ?? ""
+        notes.append("hd_grant(\(gStage)\(gErr.isEmpty ? "" : ":\(gErr)"))")
+
+        var afterStatus = engine.inspectPath(path)
+        if isAlreadyAccessible(path: path, status: afterStatus) {
+            Hotd0gLogStore.shared.append("GRANT OK \(path) via \(notes.joined(separator: ","))")
+            return (true, notes.joined(separator: " -> "))
+        }
+
+        if needsPhotosGrant(path: path) {
+            // Замените на ваш кейс enum, если он называется иначе (например .photos / .mediaPhotos)
+            let photoRes = engine.grantAccess(path: path, route: .photos)
+            let pStage = (photoRes["stage"] as? String) ?? "photos"
+            let pErr = (photoRes["error"] as? String) ?? ""
+            notes.append("hd_grant_photos(\(pStage)\(pErr.isEmpty ? "" : ":\(pErr)"))")
+
+            afterStatus = engine.inspectPath(path)
+            if isAlreadyAccessible(path: path, status: afterStatus) {
+                Hotd0gLogStore.shared.append("GRANT PHOTOS OK \(path) via \(notes.joined(separator: ","))")
+                return (true, notes.joined(separator: " -> "))
+            }
+        }
+
+        let summary = notes.joined(separator: " -> ")
+        Hotd0gLogStore.shared.append("GRANT FAIL \(path): \(summary)")
+        return (false, summary)
+    }
 
         let listRes = engine.listHotd0gPath(targetPath)
         let ok = ((listRes["ok"] as? NSNumber)?.intValue ?? 0) != 0
@@ -528,24 +639,6 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
 
         lastDirectoryErrorText = diag
         NSLog("[Hotd0gFM] list failed: %@", diag)
-
-        // Fallback для корня Library -> /private/var/mobile/Library/Mobile Documents
-        let mobileDocsPath = "/private/var/mobile/Library/Mobile Documents"
-        if allowMobileDocsFallback && targetPath == "/private/var/mobile/Library" {
-            let docsList = engine.listHotd0gPath(mobileDocsPath)
-            let docsOk = ((docsList["ok"] as? NSNumber)?.intValue ?? 0) != 0
-            let docsErrno = (docsList["errnoValue"] as? NSNumber)?.intValue ?? 0
-
-            if docsOk, let rawDocs = docsList["entries"] as? [[String: Any]] {
-                currentPath = mobileDocsPath
-                title = "Mobile Documents"
-                entries = parseEntries(rawDocs, basePath: mobileDocsPath)
-                statusLabel.textColor = ToolboxTheme.accentOrange
-                statusLabel.text = "Fallback MobileDocs (ok=\(docsOk ? 1 : 0) errno=\(docsErrno)) • \(diag)"
-                tableView.reloadData()
-                return
-            }
-        }
 
         entries = []
         statusLabel.textColor = .systemRed
