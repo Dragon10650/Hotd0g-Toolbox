@@ -216,6 +216,7 @@ final class CompatibilityDetailViewController: UIViewController, UITextFieldDele
         if logLines.count > 80 {
             logLines.removeFirst(logLines.count - 80)
         }
+        Hotd0gLogStore.shared.append(entry)
         renderReport(connectInfo: lastConnectInfo, identityInfo: lastIdentityInfo)
     }
 
