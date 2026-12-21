@@ -276,10 +276,11 @@ final class CompatibilityDetailViewController: UIViewController, UITextFieldDele
     @objc private func deleteLogsTapped() {
         do {
             try Hotd0gLogStore.shared.deleteAll()
-            logTextView.text = ""
-            statusLabel.text = "Логи удалены"
+            logLines.removeAll()
+            textView?.text = ""
+            appendLog("Логи удалены")
         } catch {
-            statusLabel.text = "Ошибка удаления: \(error.localizedDescription)"
+            appendLog("Ошибка удаления: \(error.localizedDescription)")
         }
     }
 
@@ -584,10 +585,9 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
         }
 
         if needsPhotosGrant(path: path) {
-            // Замените на ваш кейс enum, если он называется иначе (например .photos / .mediaPhotos)
-            let photoRes = engine.grantAccess(path: path, route: .photos)
-            let pStage = (photoRes["stage"] as? String) ?? "photos"
-            let pErr = (photoRes["error"] as? String) ?? ""
+            let photosRes = engine.grantAccess(path: path, route: .photosProvider)
+            let pStage = (photosRes["stage"] as? String) ?? "photos"
+            let pErr = (photosRes["error"] as? String) ?? ""
             notes.append("hd_grant_photos(\(pStage)\(pErr.isEmpty ? "" : ":\(pErr)"))")
 
             afterStatus = engine.inspectPath(path)
