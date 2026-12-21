@@ -130,19 +130,32 @@ final class AppDataService {
         return nil
     }
 
+    private func metadataBundleID(containerPath: String, engine: Hotd0gEngine) -> String? {
+        let metaPath = (containerPath as NSString)
+            .appendingPathComponent(".com.apple.mobile_container_manager.metadata.plist")
+        guard let data = readPlistData(at: metaPath, engine: engine),
+              let plist = parsePlistDictionary(data: data) else { return nil }
+        return plist["MCMMetadataIdentifier"] as? String
+    }
+
     private func resolveAppName(
         containerPath: String,
         uuid: String,
         engine: Hotd0gEngine,
         namesByBundleID: [String: String]
     ) -> String {
-        let metaPath = (containerPath as NSString).appendingPathComponent(".com.apple.mobile_container_manager.metadata.plist")
-        if let data = readPlistData(at: metaPath, engine: engine),
-           let plist = parsePlistDictionary(data: data),
-           let bundleID = plist["MCMMetadataIdentifier"] as? String,
-           let appName = namesByBundleID[bundleID], !appName.isEmpty {
-            return appName
+        let overrides = UserDefaults.standard.dictionary(forKey: "Hotd0gBundleNameOverrides") as? [String: String] ?? [:]
+
+        if let bundleID = metadataBundleID(containerPath: containerPath, engine: engine) {
+            if let appName = namesByBundleID[bundleID], !appName.isEmpty {
+                return appName
+            }
+            if let customName = overrides[bundleID], !customName.isEmpty {
+                return customName
+            }
+            return bundleID
         }
+
         return "container - \(uuid)"
     }
 
