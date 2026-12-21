@@ -139,10 +139,6 @@ final class CompatibilityDetailViewController: UIViewController, UITextFieldDele
         let btnRead = makeActionButton(title: "read", action: #selector(onRead))
         let btnExport = makeActionButton(title: "export log", action: #selector(exportLogsTapped))
         let btnClear = makeActionButton(title: "clear log", action: #selector(deleteLogsTapped))
-        let row3 = UIStackView(arrangedSubviews: [btnExport, btnClear])
-        row3.axis = .horizontal
-        row3.distribution = .fillEqually
-        row3.spacing = 8
 
         let row1 = UIStackView(arrangedSubviews: [btnStatus, btnGrant, btnFid])
         row1.axis = .horizontal
@@ -607,11 +603,11 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
         let lastComponent = (targetPath as NSString).lastPathComponent
         title = lastComponent.isEmpty ? "/" : lastComponent
 
-        var status = engine.inspectPath(targetPath)
-        var listable = ((status["listable"] as? NSNumber)?.intValue ?? 0) != 0
-        var readable = ((status["readable"] as? NSNumber)?.intValue ?? 0) != 0
-        var grantStage = "none"
-        var grantError = ""
+        let status = engine.inspectPath(targetPath)
+        let listable = ((status["listable"] as? NSNumber)?.intValue ?? 0) != 0
+        let readable = ((status["readable"] as? NSNumber)?.intValue ?? 0) != 0
+        let grantStage = "none"
+        let grantError = ""
 
         let listRes = engine.listHotd0gPath(targetPath)
         let ok = ((listRes["ok"] as? NSNumber)?.intValue ?? 0) != 0
