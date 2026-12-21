@@ -9,6 +9,21 @@ struct AppContainerSummary: Identifiable {
     let isAccessible: Bool
 }
 
+private func isReadableOrListable(_ status: [String: Any]) -> Bool {
+    let readable = ((status["readable"] as? NSNumber)?.intValue ?? 0) != 0
+    let listable = ((status["listable"] as? NSNumber)?.intValue ?? 0) != 0
+    return readable || listable
+}
+
+private func canonicalPath(_ rawPath: String) -> String {
+    let trimmed = (rawPath as NSString).standardizingPath
+    if trimmed == "/var/mobile" { return "/private/var/mobile" }
+    if trimmed.hasPrefix("/var/mobile/") {
+        return "/private" + trimmed
+    }
+    return trimmed
+}
+
 final class AppDataService {
     static let shared = AppDataService()
     private init() {}
@@ -31,21 +46,6 @@ final class AppDataService {
 
         let containersRoot = "/private/var/mobile/Containers/Data/Application"
         let engine = Hotd0gEngine.shared
-
-        private func isReadableOrListable(_ status: [String: Any]) -> Bool {
-        let readable = ((status["readable"] as? NSNumber)?.intValue ?? 0) != 0
-        let listable = ((status["listable"] as? NSNumber)?.intValue ?? 0) != 0
-        return readable || listable
-    }
-
-        private func canonicalPath(_ rawPath: String) -> String {
-            let trimmed = (rawPath as NSString).standardizingPath
-            if trimmed == "/var/mobile" { return "/private/var/mobile" }
-            if trimmed.hasPrefix("/var/mobile/") {
-                return "/private" + trimmed
-            }
-            return trimmed
-        }
             
         var status = engine.inspectPath(containersRoot)
         if !isReadableOrListable(status) {
