@@ -491,60 +491,7 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
         path == "/private/var/mobile/Media" || path.hasPrefix("/private/var/mobile/Media/")
     }
 
-    private func listViaFileManagerFallback(at path: String) -> [Hotd0gEntryItem]? {
-        let fm = FileManager.default
-        guard let names = try? fm.contentsOfDirectory(atPath: path) else { return nil }
-
-        var items: [Hotd0gEntryItem] = []
-        items.reserveCapacity(names.count)
-
-        for name in names {
-            let fullPath = (path as NSString).appendingPathComponent(name)
-            let attrs = (try? fm.attributesOfItem(atPath: fullPath)) ?? [:]
-            let fileType = attrs[.type] as? FileAttributeType
-            let isDir = fileType == .typeDirectory
-            let size = (attrs[.size] as? NSNumber)?.int64Value ?? 0
-            let posix = (attrs[.posixPermissions] as? NSNumber)?.intValue ?? (isDir ? 0o755 : 0o644)
-            let modeString = String(format: "%@%03o", isDir ? "d" : "-", posix & 0o777)
-
-            items.append(
-                Hotd0gEntryItem(
-                    name: name,
-                    path: fullPath,
-                    isDir: isDir,
-                    size: size,
-                    modeString: modeString,
-                    readable: fm.isReadableFile(atPath: fullPath),
-                    writable: fm.isWritableFile(atPath: fullPath)
-                )
-            )
-        }
-
-        items.sort { (lhs: Hotd0gEntryItem, rhs: Hotd0gEntryItem) -> Bool in
-            if lhs.isDir != rhs.isDir { return lhs.isDir && !rhs.isDir }
-            return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
-        }
-        return items
-    }
-
-    func reloadDirectory(attemptAutoGrant: Bool = true, allowMobileDocsFallback: Bool = true) {
-        guard !isReloadingDirectory else { return }
-        isReloadingDirectory = true
-        defer { isReloadingDirectory = false }
-
-        let engine = Hotd0gEngine.shared
-        let targetPath = canonicalPath(currentPath)
-        currentPath = targetPath
-        let lastComponent = (targetPath as NSString).lastPathComponent
-        title = lastComponent.isEmpty ? "/" : lastComponent
-
-        var status = engine.inspectPath(targetPath)
-        var listable = ((status["listable"] as? NSNumber)?.intValue ?? 0) != 0
-        var readable = ((status["readable"] as? NSNumber)?.intValue ?? 0) != 0
-        var grantStage = "none"
-        var grantError = ""
-
-        private func isAlreadyAccessible(path: String, status: [String: Any]) -> Bool {
+    private func isAlreadyAccessible(path: String, status: [String: Any]) -> Bool {
         let readable = ((status["readable"] as? NSNumber)?.intValue ?? 0) != 0
         let listable = ((status["listable"] as? NSNumber)?.intValue ?? 0) != 0
         if readable || listable { return true }
@@ -601,6 +548,59 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
         Hotd0gLogStore.shared.append("GRANT FAIL \(path): \(summary)")
         return (false, summary)
     }
+
+    private func listViaFileManagerFallback(at path: String) -> [Hotd0gEntryItem]? {
+        let fm = FileManager.default
+        guard let names = try? fm.contentsOfDirectory(atPath: path) else { return nil }
+
+        var items: [Hotd0gEntryItem] = []
+        items.reserveCapacity(names.count)
+
+        for name in names {
+            let fullPath = (path as NSString).appendingPathComponent(name)
+            let attrs = (try? fm.attributesOfItem(atPath: fullPath)) ?? [:]
+            let fileType = attrs[.type] as? FileAttributeType
+            let isDir = fileType == .typeDirectory
+            let size = (attrs[.size] as? NSNumber)?.int64Value ?? 0
+            let posix = (attrs[.posixPermissions] as? NSNumber)?.intValue ?? (isDir ? 0o755 : 0o644)
+            let modeString = String(format: "%@%03o", isDir ? "d" : "-", posix & 0o777)
+
+            items.append(
+                Hotd0gEntryItem(
+                    name: name,
+                    path: fullPath,
+                    isDir: isDir,
+                    size: size,
+                    modeString: modeString,
+                    readable: fm.isReadableFile(atPath: fullPath),
+                    writable: fm.isWritableFile(atPath: fullPath)
+                )
+            )
+        }
+
+        items.sort { (lhs: Hotd0gEntryItem, rhs: Hotd0gEntryItem) -> Bool in
+            if lhs.isDir != rhs.isDir { return lhs.isDir && !rhs.isDir }
+            return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+        }
+        return items
+    }
+
+    func reloadDirectory(attemptAutoGrant: Bool = true, allowMobileDocsFallback: Bool = true) {
+        guard !isReloadingDirectory else { return }
+        isReloadingDirectory = true
+        defer { isReloadingDirectory = false }
+
+        let engine = Hotd0gEngine.shared
+        let targetPath = canonicalPath(currentPath)
+        currentPath = targetPath
+        let lastComponent = (targetPath as NSString).lastPathComponent
+        title = lastComponent.isEmpty ? "/" : lastComponent
+
+        var status = engine.inspectPath(targetPath)
+        var listable = ((status["listable"] as? NSNumber)?.intValue ?? 0) != 0
+        var readable = ((status["readable"] as? NSNumber)?.intValue ?? 0) != 0
+        var grantStage = "none"
+        var grantError = ""
 
         let listRes = engine.listHotd0gPath(targetPath)
         let ok = ((listRes["ok"] as? NSNumber)?.intValue ?? 0) != 0
