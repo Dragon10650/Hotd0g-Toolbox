@@ -18,19 +18,26 @@ private func isReadableOrListable(_ status: [String: Any]) -> Bool {
 private func canonicalPath(_ rawPath: String) -> String {
     let trimmed = (rawPath as NSString).standardizingPath
     if trimmed == "/var/mobile" { return "/private/var/mobile" }
-    if trimmed.hasPrefix("/var/mobile/") {
-        return "/private" + trimmed
-    }
+    if trimmed.hasPrefix("/var/mobile/") { return "/private" + trimmed }
     if trimmed == "/var/containers" { return "/private/var/containers" }
-    if trimmed.hasPrefix("/var/containers/") {
-        return "/private" + trimmed
-    }
+    if trimmed.hasPrefix("/var/containers/") { return "/private" + trimmed }
     return trimmed
 }
 
 final class AppDataService {
     static let shared = AppDataService()
     private init() {}
+
+    private var metadataDeniedForSession = false
+    private var loggedSampleMetadata = false
+
+    private struct NameStats {
+        var total = 0
+        var byMap = 0
+        var byOverride = 0
+        var bySubdir = 0
+        var fallbackUUID = 0
+    }
 
     func discoverContainers() -> [AppContainerSummary] {
         let fm = FileManager.default
@@ -69,6 +76,7 @@ final class AppDataService {
 
         let displayNamesByBundleID = loadInstalledAppNames(engine: engine)
         var seenPaths = Set([ownRoot])
+        var stats = NameStats()
 
         for dict in rawEntries {
             let uuid = (dict["name"] as? String) ?? ""
@@ -77,15 +85,16 @@ final class AppDataService {
             let rawPath = (dict["path"] as? String) ?? ((containersRoot as NSString).appendingPathComponent(uuid))
             let cPath = canonicalPath(rawPath)
 
-            // Строго только контейнеры внутри Data/Application (без самого корня и внешних путей)
             guard cPath.hasPrefix(containersRoot + "/"), cPath != containersRoot else { continue }
             guard seenPaths.insert(cPath).inserted else { continue }
 
+            stats.total += 1
             let resolvedName = resolveAppName(
                 containerPath: cPath,
                 uuid: uuid,
                 engine: engine,
-                namesByBundleID: displayNamesByBundleID
+                namesByBundleID: displayNamesByBundleID,
+                stats: &stats
             )
 
             let readable = ((dict["readable"] as? NSNumber)?.intValue ?? 0) != 0
@@ -100,6 +109,10 @@ final class AppDataService {
             )
         }
 
+        Hotd0gLogStore.shared.append(
+            "APPDATA names total=\(stats.total) map=\(stats.byMap) override=\(stats.byOverride) subdir=\(stats.bySubdir) fallback=\(stats.fallbackUUID) metaDenied=\(metadataDeniedForSession ? 1 : 0)"
+        )
+
         return result.sorted { lhs, rhs in
             if lhs.rootPath == ownRoot { return true }
             if rhs.rootPath == ownRoot { return false }
@@ -107,13 +120,30 @@ final class AppDataService {
         }
     }
 
-    private func readPlistData(at path: String, engine: Hotd0gEngine) -> Data? {
-        if let data = try? Data(contentsOf: URL(fileURLWithPath: path)), !data.isEmpty {
-            return data
+    private func readPlistData(at path: String, engine: Hotd0gEngine, isMetadata: Bool = false) -> Data? {
+        if isMetadata && metadataDeniedForSession {
+            return nil
         }
-        let readRes = engine.readHotd0gFile(path, offset: 0, maxBytes: 1_048_576)
+
+        if let fmData = try? Data(contentsOf: URL(fileURLWithPath: path)), !fmData.isEmpty {
+            return fmData
+        }
+
+        let readRes = engine.readHotd0gFile(path, offset: 0, maxBytes: 65536)
+        if isMetadata && !loggedSampleMetadata {
+            loggedSampleMetadata = true
+            Hotd0gLogStore.shared.append("META sample path=\(path) res=\(readRes)")
+        }
+
         let ok = ((readRes["ok"] as? NSNumber)?.intValue ?? 0) != 0
-        guard ok else { return nil }
+        if !ok {
+            let errnoVal = (readRes["errnoValue"] as? NSNumber)?.intValue ?? 0
+            if isMetadata && errnoVal == 1 {
+                metadataDeniedForSession = true
+            }
+            return nil
+        }
+
         if let data = readRes["data"] as? Data, !data.isEmpty {
             return data
         }
@@ -124,93 +154,65 @@ final class AppDataService {
     }
 
     private func parsePlistDictionary(data: Data) -> [String: Any]? {
-        if let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] {
-            return plist
-        }
-        return nil
+        try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
     }
-
-    private var diagMetaHit = 0
-    private var diagMapHit = 0
-    private var diagOverrideHit = 0
-    private var diagLoggedFirstRead = false
 
     private func metadataBundleID(containerPath: String, engine: Hotd0gEngine) -> String? {
         let metaPath = (containerPath as NSString)
             .appendingPathComponent(".com.apple.mobile_container_manager.metadata.plist")
-
-        let readRes = engine.readHotd0gFile(metaPath, offset: 0, maxBytes: 65536)
-        if !diagLoggedFirstRead {
-            diagLoggedFirstRead = true
-            Hotd0gLogStore.shared.append("META sample path=\(metaPath) res=\(readRes)")
-        }
-
-        let data: Data?
-        if let fmData = try? Data(contentsOf: URL(fileURLWithPath: metaPath)), !fmData.isEmpty {
-            data = fmData
-        } else if ((readRes["ok"] as? NSNumber)?.intValue ?? 0) != 0 {
-            if let d = readRes["data"] as? Data, !d.isEmpty {
-                data = d
-            } else if let s = readRes["data"] as? String {
-                data = s.data(using: .utf8)
-            } else {
-                data = nil
-            }
-        } else {
-            data = nil
-        }
-
-        guard let data,
+        guard let data = readPlistData(at: metaPath, engine: engine, isMetadata: true),
               let plist = parsePlistDictionary(data: data),
               let bundleID = plist["MCMMetadataIdentifier"] as? String,
               !bundleID.isEmpty else {
             return nil
         }
-
-        diagMetaHit += 1
         return bundleID
     }
 
-private func resolveAppName(
-    containerPath: String,
-    uuid: String,
-    engine: Hotd0gEngine,
-    namesByBundleID: [String: String]
-) -> String {
-    let overrides = UserDefaults.standard.dictionary(forKey: "Hotd0gBundleNameOverrides") as? [String: String] ?? [:]
+    private func resolveAppName(
+        containerPath: String,
+        uuid: String,
+        engine: Hotd0gEngine,
+        namesByBundleID: [String: String],
+        stats: inout NameStats
+    ) -> String {
+        let overrides = UserDefaults.standard.dictionary(forKey: "Hotd0gBundleNameOverrides") as? [String: String] ?? [:]
 
-    if let directOverride = overrides[uuid] ?? overrides[containerPath], !directOverride.isEmpty {
-        return directOverride
-    }
-
-    if let bundleID = metadataBundleID(containerPath: containerPath, engine: engine) {
-        if let appName = namesByBundleID[bundleID], !appName.isEmpty {
-            return appName
+        if let direct = overrides[uuid] ?? overrides[containerPath], !direct.isEmpty {
+            stats.byOverride += 1
+            return direct
         }
-        if let customName = overrides[bundleID], !customName.isEmpty {
-            return customName
-        }
-        return bundleID
-    }
 
-    // Попытка найти подсказку в читаемых подпапках (например, для LiveContainer)
-    let candidateDirs = [
-        (containerPath as NSString).appendingPathComponent("Documents"),
-        (containerPath as NSString).appendingPathComponent("Library")
-    ]
-    for dir in candidateDirs {
-        let list = engine.listHotd0gPath(dir)
-        let entries = (list["entries"] as? [[String: Any]]) ?? []
-        if let appEntry = entries.compactMap({ $0["name"] as? String }).first(where: { $0.hasSuffix(".app") }) {
-            let cleanName = (appEntry as NSString).deletingPathExtension
-            if !cleanName.isEmpty {
-                return cleanName
+        if let bundleID = metadataBundleID(containerPath: containerPath, engine: engine) {
+            if let appName = namesByBundleID[bundleID], !appName.isEmpty {
+                stats.byMap += 1
+                return appName
+            }
+            if let custom = overrides[bundleID], !custom.isEmpty {
+                stats.byOverride += 1
+                return custom
             }
         }
-    }
 
-    return "container - \(uuid)"
-}
+        let candidateDirs = [
+            (containerPath as NSString).appendingPathComponent("Documents"),
+            (containerPath as NSString).appendingPathComponent("Library")
+        ]
+        for dir in candidateDirs {
+            let list = engine.listHotd0gPath(dir)
+            let entries = (list["entries"] as? [[String: Any]]) ?? []
+            if let appEntry = entries.compactMap({ $0["name"] as? String }).first(where: { $0.hasSuffix(".app") }) {
+                let cleanName = (appEntry as NSString).deletingPathExtension
+                if !cleanName.isEmpty {
+                    stats.bySubdir += 1
+                    return cleanName
+                }
+            }
+        }
+
+        stats.fallbackUUID += 1
+        return "container - \(uuid)"
+    }
 
     private func loadInstalledAppNames(engine: Hotd0gEngine) -> [String: String] {
         let bundlesRoot = "/private/var/containers/Bundle/Application"
