@@ -1146,22 +1146,15 @@ final class AppDataManagerViewController: UIViewController, UITableViewDataSourc
         reloadContainers()
     }
 
-        private func reloadContainers() {
+    private func canonicalPath(_ rawPath: String) -> String {
+        let trimmed = (rawPath as NSString).standardizingPath
+        if trimmed == "/var/mobile" { return "/private/var/mobile" }
+        if trimmed.hasPrefix("/var/mobile/") { return "/private" + trimmed }
+        return trimmed
+    }
+
+    private func reloadContainers() {
         let discovered = AppDataService.shared.discoverContainers()
-        var entries: [AppContainerEntry] = discovered.map { c in
-            let st = Hotd0gEngine.shared.inspectPath(c.rootPath)
-            let readable = ((st["readable"] as? NSNumber)?.intValue ?? 0) != 0
-            let listable = ((st["listable"] as? NSNumber)?.intValue ?? 0) != 0
-            let writable = ((st["writable"] as? NSNumber)?.intValue ?? 0) != 0
-            let accessible = c.isAccessible || readable || listable
-            let summary = "R:\(readable ? 1 : 0)/L:\(listable ? 1 : 0)/W:\(writable ? 1 : 0) • \(c.rootPath)"
-            return AppContainerEntry(
-                name: c.name,
-                rootPath: c.rootPath,
-                isAccessible: accessible,
-                statusSummary: summary
-            )
-        }
 
         let allowedPrefix = "/private/var/mobile/Containers/Data/Application/"
         let ownDocs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?.path ?? ""
