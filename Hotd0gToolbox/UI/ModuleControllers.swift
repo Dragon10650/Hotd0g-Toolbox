@@ -144,20 +144,22 @@ final class CompatibilityDetailViewController: UIViewController, UITextFieldDele
         row3.distribution = .fillEqually
         row3.spacing = 8
 
-        let controlsStack = UIStackView(arrangedSubviews: [field, row1, row2, row3])
-
-
         let row1 = UIStackView(arrangedSubviews: [btnStatus, btnGrant, btnFid])
         row1.axis = .horizontal
         row1.distribution = .fillEqually
         row1.spacing = 8
-
+        
         let row2 = UIStackView(arrangedSubviews: [btnPhotos, btnList, btnRead])
         row2.axis = .horizontal
         row2.distribution = .fillEqually
         row2.spacing = 8
-
-        let controlsStack = UIStackView(arrangedSubviews: [field, row1, row2])
+        
+        let row3 = UIStackView(arrangedSubviews: [btnExport, btnClear])
+        row3.axis = .horizontal
+        row3.distribution = .fillEqually
+        row3.spacing = 8
+        
+        let controlsStack = UIStackView(arrangedSubviews: [field, row1, row2, row3])
         controlsStack.translatesAutoresizingMaskIntoConstraints = false
         controlsStack.axis = .vertical
         controlsStack.spacing = 8
