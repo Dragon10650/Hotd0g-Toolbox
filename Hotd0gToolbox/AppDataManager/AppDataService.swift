@@ -130,12 +130,45 @@ final class AppDataService {
         return nil
     }
 
+    private var diagMetaHit = 0
+    private var diagMapHit = 0
+    private var diagOverrideHit = 0
+    private var diagLoggedFirstRead = false
+
     private func metadataBundleID(containerPath: String, engine: Hotd0gEngine) -> String? {
         let metaPath = (containerPath as NSString)
             .appendingPathComponent(".com.apple.mobile_container_manager.metadata.plist")
-        guard let data = readPlistData(at: metaPath, engine: engine),
-              let plist = parsePlistDictionary(data: data) else { return nil }
-        return plist["MCMMetadataIdentifier"] as? String
+
+        let readRes = engine.readHotd0gFile(metaPath, offset: 0, maxBytes: 65536)
+        if !diagLoggedFirstRead {
+            diagLoggedFirstRead = true
+            Hotd0gLogStore.shared.append("META sample path=\(metaPath) res=\(readRes)")
+        }
+
+        let data: Data?
+        if let fmData = try? Data(contentsOf: URL(fileURLWithPath: metaPath)), !fmData.isEmpty {
+            data = fmData
+        } else if ((readRes["ok"] as? NSNumber)?.intValue ?? 0) != 0 {
+            if let d = readRes["data"] as? Data, !d.isEmpty {
+                data = d
+            } else if let s = readRes["data"] as? String {
+                data = s.data(using: .utf8)
+            } else {
+                data = nil
+            }
+        } else {
+            data = nil
+        }
+
+        guard let data,
+              let plist = parsePlistDictionary(data: data),
+              let bundleID = plist["MCMMetadataIdentifier"] as? String,
+              !bundleID.isEmpty else {
+            return nil
+        }
+
+        diagMetaHit += 1
+        return bundleID
     }
 
     private func resolveAppName(
