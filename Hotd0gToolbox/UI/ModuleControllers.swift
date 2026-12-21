@@ -137,6 +137,15 @@ final class CompatibilityDetailViewController: UIViewController, UITextFieldDele
         let btnPhotos = makeActionButton(title: "photos", action: #selector(onPhotosGrant))
         let btnList = makeActionButton(title: "list", action: #selector(onList))
         let btnRead = makeActionButton(title: "read", action: #selector(onRead))
+        let btnExport = makeActionButton(title: "export log", action: #selector(exportLogsTapped))
+        let btnClear = makeActionButton(title: "clear log", action: #selector(deleteLogsTapped))
+        let row3 = UIStackView(arrangedSubviews: [btnExport, btnClear])
+        row3.axis = .horizontal
+        row3.distribution = .fillEqually
+        row3.spacing = 8
+
+        let controlsStack = UIStackView(arrangedSubviews: [field, row1, row2, row3])
+
 
         let row1 = UIStackView(arrangedSubviews: [btnStatus, btnGrant, btnFid])
         row1.axis = .horizontal
@@ -1152,29 +1161,32 @@ final class AppDataManagerViewController: UIViewController, UITableViewDataSourc
             )
         }
 
-        // Подхватываем папки из /private/var/mobile/Library/Mobile Documents через hd_list
-        let mobileDocsPath = "/private/var/mobile/Library/Mobile Documents"
-        let listRes = Hotd0gEngine.shared.listHotd0gPath(mobileDocsPath)
-        if let raw = listRes["entries"] as? [[String: Any]] {
-            let existingPaths = Set(entries.map { $0.rootPath })
-            for dict in raw {
-                let name = (dict["name"] as? String) ?? ""
-                guard !name.isEmpty, !name.hasPrefix(".") else { continue }
-                let path = (dict["path"] as? String) ?? ((mobileDocsPath as NSString).appendingPathComponent(name))
-                guard !existingPaths.contains(path) else { continue }
+        let allowedPrefix = "/private/var/mobile/Containers/Data/Application/"
+        let ownDocs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?.path ?? ""
+        let ownRoot = canonicalPath((ownDocs as NSString).deletingLastPathComponent)
 
-                let readable = ((dict["readable"] as? NSNumber)?.intValue ?? 1) != 0
-                let writable = ((dict["writable"] as? NSNumber)?.intValue ?? 0) != 0
-                entries.append(
-                    AppContainerEntry(
-                        name: name,
-                        rootPath: path,
-                        isAccessible: readable,
-                        statusSummary: "MobileDocs • R:\(readable ? 1 : 0)/W:\(writable ? 1 : 0) • \(path)"
-                    )
-                )
-            }
+        var seen = Set<String>()
+        let entries: [AppContainerEntry] = discovered.compactMap { c in
+            let normPath = canonicalPath(c.rootPath)
+            let isOwn = normPath == ownRoot || normPath.hasPrefix(ownRoot + "/")
+            let isAppData = normPath.hasPrefix(allowedPrefix)
+            guard isOwn || isAppData else { return nil }
+            guard seen.insert(normPath).inserted else { return nil }
+
+            let st = Hotd0gEngine.shared.inspectPath(normPath)
+            let readable = ((st["readable"] as? NSNumber)?.intValue ?? 0) != 0
+            let listable = ((st["listable"] as? NSNumber)?.intValue ?? 0) != 0
+            let writable = ((st["writable"] as? NSNumber)?.intValue ?? 0) != 0
+            let accessible = c.isAccessible || readable || listable
+            let summary = "R:\(readable ? 1 : 0)/L:\(listable ? 1 : 0)/W:\(writable ? 1 : 0) • \(normPath)"
+            return AppContainerEntry(
+                name: c.name,
+                rootPath: normPath,
+                isAccessible: accessible,
+                statusSummary: summary
+            )
         }
+
 
         allContainers = entries.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         applyFilter(query: searchBar.text ?? "")
