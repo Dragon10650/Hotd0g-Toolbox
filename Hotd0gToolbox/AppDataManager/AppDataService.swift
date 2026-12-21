@@ -13,7 +13,7 @@ final class AppDataService {
     static let shared = AppDataService()
     private init() {}
 
-    func discoverContainers() -> [AppContainerSummary] {
+        func discoverContainers() -> [AppContainerSummary] {
         let fm = FileManager.default
         let ownDocs = fm.urls(for: .documentDirectory, in: .userDomainMask).first!.path
         let ownLib = fm.urls(for: .libraryDirectory, in: .userDomainMask).first!.path
@@ -29,62 +29,101 @@ final class AppDataService {
             )
         ]
 
-        var seenPaths = Set(result.map { $0.rootPath })
-
-        // 1. Пробуем /private/var/mobile/Containers/Data/Application
         let containersRoot = "/private/var/mobile/Containers/Data/Application"
         let engine = Hotd0gEngine.shared
-        if !Hotd0gExploitShim.canAccessDirectoryPath(containersRoot, writable: false) {
+
+        var status = engine.inspectPath(containersRoot)
+        if !isReadableOrListable(status) {
             _ = engine.grantAccess(path: containersRoot, route: .bookmark)
+            status = engine.inspectPath(containersRoot)
         }
 
-        var uuidNames: [String] = []
-        if Hotd0gExploitShim.canAccessDirectoryPath(containersRoot, writable: false),
-           let uuids = try? fm.contentsOfDirectory(atPath: containersRoot) {
-            uuidNames = uuids
-        } else {
+        var rawEntries: [[String: Any]] = []
+        if isReadableOrListable(status) {
             let listRes = engine.listHotd0gPath(containersRoot)
-            if let rawEntries = listRes["entries"] as? [[String: Any]] {
-                uuidNames = rawEntries.compactMap { $0["name"] as? String }
-            }
+            rawEntries = (listRes["entries"] as? [[String: Any]]) ?? []
+            Hotd0gLogStore.shared.append("APPDATA list count=\(rawEntries.count) errno=\(listRes["errnoValue"] ?? 0)")
+        } else {
+            Hotd0gLogStore.shared.append("APPDATA root locked errno=\(status["errnoValue"] ?? 1)")
+            return result
         }
 
-        for uuid in uuidNames.prefix(50) {
-            let cPath = (containersRoot as NSString).appendingPathComponent(uuid)
+        let displayNamesByBundleID = loadInstalledAppNames(engine: engine)
+        var seenPaths = Set([canonicalPath(ownRoot)])
+
+        for dict in rawEntries {
+            let uuid = (dict["name"] as? String) ?? ""
+            guard !uuid.isEmpty, !uuid.hasPrefix(".") else { continue }
+
+            let cPath = canonicalPath((dict["path"] as? String) ?? ((containersRoot as NSString).appendingPathComponent(uuid)))
             guard seenPaths.insert(cPath).inserted else { continue }
+
+            let resolvedName = resolveAppName(
+                containerPath: cPath,
+                uuid: uuid,
+                engine: engine,
+                namesByBundleID: displayNamesByBundleID
+            )
+
+            let readable = ((dict["readable"] as? NSNumber)?.intValue ?? 0) != 0
             result.append(
                 AppContainerSummary(
-                    name: "Container \(uuid)",
+                    name: resolvedName,
                     rootPath: cPath,
                     documentsPath: (cPath as NSString).appendingPathComponent("Documents"),
                     libraryPath: (cPath as NSString).appendingPathComponent("Library"),
-                    isAccessible: Hotd0gExploitShim.canAccessDirectoryPath(cPath, writable: false)
+                    isAccessible: readable
                 )
             )
         }
 
-        // 2. Fallback: контейнеры/папки из Mobile Documents через hd_list
-        let mobileDocsRoot = "/private/var/mobile/Library/Mobile Documents"
-        let docsRes = engine.listHotd0gPath(mobileDocsRoot)
-        if let rawEntries = docsRes["entries"] as? [[String: Any]] {
-            for dict in rawEntries {
-                let name = (dict["name"] as? String) ?? ""
-                guard !name.isEmpty, !name.hasPrefix(".") else { continue }
-                let cPath = (dict["path"] as? String) ?? ((mobileDocsRoot as NSString).appendingPathComponent(name))
-                guard seenPaths.insert(cPath).inserted else { continue }
-                let readable = ((dict["readable"] as? NSNumber)?.intValue ?? 1) != 0
-                result.append(
-                    AppContainerSummary(
-                        name: name,
-                        rootPath: cPath,
-                        documentsPath: cPath,
-                        libraryPath: mobileDocsRoot,
-                        isAccessible: readable
-                    )
-                )
+        return result.sorted { lhs, rhs in
+            if lhs.rootPath == ownRoot { return true }
+            if rhs.rootPath == ownRoot { return false }
+            return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+        }
+    }
+
+    private func resolveAppName(
+        containerPath: String,
+        uuid: String,
+        engine: Hotd0gEngine,
+        namesByBundleID: [String: String]
+    ) -> String {
+        let metaPath = (containerPath as NSString).appendingPathComponent(".com.apple.mobile_container_manager.metadata.plist")
+        if let data = try? Data(contentsOf: URL(fileURLWithPath: metaPath)),
+           let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+           let bundleID = plist["MCMMetadataIdentifier"] as? String,
+           let appName = namesByBundleID[bundleID], !appName.isEmpty {
+            return appName
+        }
+        return "container - \(uuid)"
+    }
+
+    private func loadInstalledAppNames(engine: Hotd0gEngine) -> [String: String] {
+        let bundlesRoot = "/private/var/containers/Bundle/Application"
+        let listRes = engine.listHotd0gPath(bundlesRoot)
+        guard let bundles = listRes["entries"] as? [[String: Any]] else { return [:] }
+
+        let fm = FileManager.default
+        var map: [String: String] = [:]
+
+        for entry in bundles {
+            let bName = (entry["name"] as? String) ?? ""
+            guard !bName.isEmpty else { continue }
+            let bPath = (entry["path"] as? String) ?? ((bundlesRoot as NSString).appendingPathComponent(bName))
+            guard let subItems = try? fm.contentsOfDirectory(atPath: bPath) else { continue }
+
+            for item in subItems where item.hasSuffix(".app") {
+                let infoPath = ((bPath as NSString).appendingPathComponent(item) as NSString).appendingPathComponent("Info.plist")
+                guard let info = NSDictionary(contentsOfFile: infoPath) as? [String: Any],
+                      let bundleID = info["CFBundleIdentifier"] as? String else { continue }
+                let title = (info["CFBundleDisplayName"] as? String)
+                    ?? (info["CFBundleName"] as? String)
+                    ?? (item as NSString).deletingPathExtension
+                map[bundleID] = title
             }
         }
-
-        return result
+        return map
     }
 }
