@@ -35,6 +35,8 @@ final class AppDataService {
         var total = 0
         var byMap = 0
         var byOverride = 0
+        var byITunes = 0
+        var byInfo = 0
         var bySubdir = 0
         var fallbackUUID = 0
     }
@@ -110,7 +112,7 @@ final class AppDataService {
         }
 
         Hotd0gLogStore.shared.append(
-            "APPDATA names total=\(stats.total) map=\(stats.byMap) override=\(stats.byOverride) subdir=\(stats.bySubdir) fallback=\(stats.fallbackUUID) metaDenied=\(metadataDeniedForSession ? 1 : 0)"
+            "APPDATA names total=\(stats.total) map=\(stats.byMap) override=\(stats.byOverride) itunes=\(stats.byITunes) info=\(stats.byInfo) subdir=\(stats.bySubdir) fallback=\(stats.fallbackUUID) metaDenied=\(metadataDeniedForSession ? 1 : 0)"
         )
 
         return result.sorted { lhs, rhs in
@@ -169,6 +171,77 @@ final class AppDataService {
         return bundleID
     }
 
+    private func findITunesMetadataName(containerPath: String, engine: Hotd0gEngine) -> String? {
+        let candidates = [
+            (containerPath as NSString).appendingPathComponent("iTunesMetadata.plist"),
+            ((containerPath as NSString).appendingPathComponent("Documents") as NSString).appendingPathComponent("iTunesMetadata.plist"),
+            ((containerPath as NSString).appendingPathComponent("Library") as NSString).appendingPathComponent("iTunesMetadata.plist")
+        ]
+
+        for path in candidates {
+            guard let data = readPlistData(at: path, engine: engine),
+                  let plist = parsePlistDictionary(data: data) else { continue }
+
+            let title = (plist["itemName"] as? String)
+                ?? (plist["playlistName"] as? String)
+                ?? (plist["softwareVersionBundleId"] as? String)
+            if let title, !title.isEmpty {
+                return title
+            }
+        }
+        return nil
+    }
+
+    private func findInternalInfoPlistName(
+        containerPath: String,
+        engine: Hotd0gEngine,
+        namesByBundleID: [String: String]
+    ) -> String? {
+        let candidateDirs = [
+            (containerPath as NSString).appendingPathComponent("Documents"),
+            (containerPath as NSString).appendingPathComponent("Library")
+        ]
+
+        for dir in candidateDirs {
+            let directInfo = (dir as NSString).appendingPathComponent("Info.plist")
+            if let name = extractAppNameFromInfoPlist(at: directInfo, engine: engine, namesByBundleID: namesByBundleID) {
+                return name
+            }
+
+            let list = engine.listHotd0gPath(dir)
+            let entries = (list["entries"] as? [[String: Any]]) ?? []
+            for entry in entries {
+                guard let name = entry["name"] as? String, name.hasSuffix(".app") else { continue }
+                let appDir = (dir as NSString).appendingPathComponent(name)
+                let infoPath = (appDir as NSString).appendingPathComponent("Info.plist")
+                if let resolved = extractAppNameFromInfoPlist(at: infoPath, engine: engine, namesByBundleID: namesByBundleID) {
+                    return resolved
+                }
+            }
+        }
+        return nil
+    }
+
+    private func extractAppNameFromInfoPlist(
+        at path: String,
+        engine: Hotd0gEngine,
+        namesByBundleID: [String: String]
+    ) -> String? {
+        guard let data = readPlistData(at: path, engine: engine),
+              let info = parsePlistDictionary(data: data) else { return nil }
+
+        if let bundleID = info["CFBundleIdentifier"] as? String,
+           let mapped = namesByBundleID[bundleID], !mapped.isEmpty {
+            return mapped
+        }
+        let title = (info["CFBundleDisplayName"] as? String)
+            ?? (info["CFBundleName"] as? String)
+        if let title, !title.isEmpty {
+            return title
+        }
+        return nil
+    }
+
     private func resolveAppName(
         containerPath: String,
         uuid: String,
@@ -192,6 +265,20 @@ final class AppDataService {
                 stats.byOverride += 1
                 return custom
             }
+        }
+
+        if let itunesName = findITunesMetadataName(containerPath: containerPath, engine: engine) {
+            stats.byITunes += 1
+            return itunesName
+        }
+
+        if let infoName = findInternalInfoPlistName(
+            containerPath: containerPath,
+            engine: engine,
+            namesByBundleID: namesByBundleID
+        ) {
+            stats.byInfo += 1
+            return infoName
         }
 
         let candidateDirs = [
