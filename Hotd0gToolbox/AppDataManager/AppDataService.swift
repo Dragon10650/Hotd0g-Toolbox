@@ -28,6 +28,12 @@ final class AppDataService {
     static let shared = AppDataService()
     private init() {}
 
+    private let cacheQueue = DispatchQueue(label: "com.hotd0gtoolbox.appdata.cache")
+    private let cacheTTL: TimeInterval = 15.0
+    private var cachedContainers: [AppContainerSummary]?
+    private var cachedAt: Date?
+    private var isScanning = false
+
     private var metadataDeniedForSession = false
     private var loggedSampleMetadata = false
 
@@ -42,7 +48,52 @@ final class AppDataService {
         var fallbackUUID = 0
     }
 
-    func discoverContainers() -> [AppContainerSummary] {
+    func invalidateCache() {
+        cacheQueue.sync {
+            cachedContainers = nil
+            cachedAt = nil
+        }
+    }
+
+    func discoverContainers(forceRefresh: Bool = false) -> [AppContainerSummary] {
+        var shouldRunScan = false
+        var snapshot: [AppContainerSummary]?
+
+        cacheQueue.sync {
+            let now = Date()
+            if !forceRefresh,
+               let cached = cachedContainers,
+               let ts = cachedAt,
+               now.timeIntervalSince(ts) < cacheTTL {
+                snapshot = cached
+                return
+            }
+
+            if isScanning, let cached = cachedContainers {
+                snapshot = cached
+                return
+            }
+
+            isScanning = true
+            shouldRunScan = true
+        }
+
+        if let snapshot, !shouldRunScan {
+            return snapshot
+        }
+
+        let scanned = performDiscovery()
+
+        cacheQueue.sync {
+            cachedContainers = scanned
+            cachedAt = Date()
+            isScanning = false
+        }
+
+        return scanned
+    }
+
+    private func performDiscovery() -> [AppContainerSummary] {
         let fm = FileManager.default
         let ownDocs = fm.urls(for: .documentDirectory, in: .userDomainMask).first!.path
         let ownLib = fm.urls(for: .libraryDirectory, in: .userDomainMask).first!.path
