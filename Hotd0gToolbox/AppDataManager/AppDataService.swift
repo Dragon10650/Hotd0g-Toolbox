@@ -35,6 +35,7 @@ final class AppDataService {
         var total = 0
         var byMap = 0
         var byOverride = 0
+        var bySavedState = 0
         var byITunes = 0
         var byInfo = 0
         var bySubdir = 0
@@ -112,7 +113,7 @@ final class AppDataService {
         }
 
         Hotd0gLogStore.shared.append(
-            "APPDATA names total=\(stats.total) map=\(stats.byMap) override=\(stats.byOverride) itunes=\(stats.byITunes) info=\(stats.byInfo) subdir=\(stats.bySubdir) fallback=\(stats.fallbackUUID) metaDenied=\(metadataDeniedForSession ? 1 : 0)"
+            "APPDATA names total=\(stats.total) map=\(stats.byMap) override=\(stats.byOverride) savedState=\(stats.bySavedState) itunes=\(stats.byITunes) info=\(stats.byInfo) subdir=\(stats.bySubdir) fallback=\(stats.fallbackUUID) metaDenied=\(metadataDeniedForSession ? 1 : 0)"
         )
 
         return result.sorted { lhs, rhs in
@@ -169,6 +170,28 @@ final class AppDataService {
             return nil
         }
         return bundleID
+    }
+
+    private func findSavedApplicationStateBundleID(containerPath: String, engine: Hotd0gEngine) -> String? {
+        let stateDir = ((containerPath as NSString).appendingPathComponent("Library") as NSString)
+            .appendingPathComponent("Saved Application State")
+
+        let list = engine.listHotd0gPath(stateDir)
+        let entries = (list["entries"] as? [[String: Any]]) ?? []
+
+        for entry in entries {
+            guard var name = entry["name"] as? String, !name.isEmpty, !name.hasPrefix(".") else { continue }
+            if name.hasSuffix(".savedState") {
+                name = String(name.dropLast(".savedState".count))
+            }
+            if name.hasSuffix(".app") {
+                name = String(name.dropLast(".app".count))
+            }
+            if name.contains(".") {
+                return name
+            }
+        }
+        return nil
     }
 
     private func findITunesMetadataName(containerPath: String, engine: Hotd0gEngine) -> String? {
@@ -265,6 +288,19 @@ final class AppDataService {
                 stats.byOverride += 1
                 return custom
             }
+        }
+
+        if let savedStateBundleID = findSavedApplicationStateBundleID(containerPath: containerPath, engine: engine) {
+            if let appName = namesByBundleID[savedStateBundleID], !appName.isEmpty {
+                stats.byMap += 1
+                return appName
+            }
+            if let custom = overrides[savedStateBundleID], !custom.isEmpty {
+                stats.byOverride += 1
+                return custom
+            }
+            stats.bySavedState += 1
+            return savedStateBundleID
         }
 
         if let itunesName = findITunesMetadataName(containerPath: containerPath, engine: engine) {
