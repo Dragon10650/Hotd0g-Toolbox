@@ -207,6 +207,32 @@ final class Hotd0gEngine {
         return res
     }
 
+    func openDirectoryDiagnostics(path: String, route: Hotd0gGrantRoute) -> [String: Any] {
+    let cPath = canonicalPath(path)
+    let before = inspectPath(cPath)
+    if isReadableOrListable(before) {
+        return ["ok": true, "stage": "already-open", "path": cPath, "status": before]
+    }
+
+    grantQueue.sync {
+        deniedSessionPaths.remove(cPath)
+    }
+
+    let grantRes = grantAccess(path: cPath, route: route)
+    let after = inspectPath(cPath)
+    let listRes = isReadableOrListable(after) ? listHotd0gPath(cPath) : [:]
+    let entriesCount = (listRes["entries"] as? [[String: Any]])?.count ?? -1
+
+    return [
+        "ok": isReadableOrListable(after),
+        "path": cPath,
+        "beforeErrno": before["errnoValue"] ?? -1,
+        "afterErrno": after["errnoValue"] ?? -1,
+        "grant": grantRes,
+        "entriesCount": entriesCount
+    ]
+}
+
     @discardableResult
     func ensureAccess(path: String, preferredRoute: Hotd0gGrantRoute, force: Bool = false) -> Bool {
         let cPath = canonicalPath(path)
