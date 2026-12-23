@@ -31,6 +31,10 @@ final class Hotd0gEngine {
     private(set) var isExploitActive: Bool = false
     private(set) var lastInitializationMessage: String = "Не инициализировано"
 
+    private let grantQueue = DispatchQueue(label: "com.hotd0gtoolbox.engine.grants")
+    private var grantedSessionPaths = Set<String>()
+    private var deniedSessionPaths = Set<String>()
+
     private init() {}
 
     var architectureName: String {
@@ -46,6 +50,34 @@ final class Hotd0gEngine {
     var osVersionString: String {
         let v = ProcessInfo.processInfo.operatingSystemVersion
         return "iOS \(v.majorVersion).\(v.minorVersion).\(v.patchVersion)"
+    }
+
+    private func canonicalPath(_ rawPath: String) -> String {
+        let trimmed = (rawPath as NSString).standardizingPath
+        if trimmed == "/var/mobile" { return "/private/var/mobile" }
+        if trimmed.hasPrefix("/var/mobile/") { return "/private" + trimmed }
+        if trimmed == "/var/containers" { return "/private/var/containers" }
+        if trimmed.hasPrefix("/var/containers/") { return "/private" + trimmed }
+        return trimmed
+    }
+
+    private func isHardDeniedPath(_ path: String) -> Bool {
+        path.hasSuffix("/.com.apple.mobile_container_manager.metadata.plist")
+            || path == "/private/var/containers/Bundle/Application"
+            || path == "/var/containers/Bundle/Application"
+    }
+
+    private func isReadableOrListable(_ status: [String: Any]) -> Bool {
+        let readable = ((status["readable"] as? NSNumber)?.intValue ?? 0) != 0
+        let listable = ((status["listable"] as? NSNumber)?.intValue ?? 0) != 0
+        return readable || listable
+    }
+
+    func resetGrantCache() {
+        grantQueue.sync {
+            grantedSessionPaths.removeAll()
+            deniedSessionPaths.removeAll()
+        }
     }
 
     @discardableResult
@@ -86,12 +118,13 @@ final class Hotd0gEngine {
         ]
 
         return targets.map { title, path in
-            let r = Hotd0gExploitShim.canAccessDirectoryPath(path, writable: false)
-            let w = Hotd0gExploitShim.canAccessDirectoryPath(path, writable: true)
-            return Hotd0gDirectoryAccess(title: title, path: path, canRead: r, canWrite: w)
+            let cPath = canonicalPath(path)
+            let r = Hotd0gExploitShim.canAccessDirectoryPath(cPath, writable: false)
+            let w = Hotd0gExploitShim.canAccessDirectoryPath(cPath, writable: true)
+            return Hotd0gDirectoryAccess(title: title, path: cPath, canRead: r, canWrite: w)
         }
     }
-    
+
     func generateCompatibilityReport() -> CompatibilityReport {
         var warnings: [String] = []
         let major = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
@@ -115,40 +148,119 @@ final class Hotd0gEngine {
     }
 
     func configureLogger(_ onLine: @escaping (String) -> Void) {
-    Hotd0gExploitShim.setLogHandler { line in
-        DispatchQueue.main.async {
-            onLine(line)
+        Hotd0gExploitShim.setLogHandler { line in
+            DispatchQueue.main.async {
+                onLine(line)
+            }
         }
     }
-}
 
-func connectHotd0g() -> [String: Any] {
-    let info = (Hotd0gExploitShim.connect() as? [String: Any]) ?? [:]
-    let hasError = info["error"] != nil
-    isExploitActive = Hotd0gExploitShim.isHotd0gSymbolAvailable() && !hasError
-    lastInitializationMessage = hasError
-        ? "hd_connect: \(info["error"] ?? "ошибка")"
-        : "hd_connect выполнен (\(osVersionString))"
-    return info
-}
+    func connectHotd0g() -> [String: Any] {
+        resetGrantCache()
+        let info = (Hotd0gExploitShim.connect() as? [String: Any]) ?? [:]
+        let hasError = info["error"] != nil
+        isExploitActive = Hotd0gExploitShim.isHotd0gSymbolAvailable() && !hasError
+        lastInitializationMessage = hasError
+            ? "hd_connect: \(info["error"] ?? "ошибка")"
+            : "hd_connect выполнен (\(osVersionString))"
+        return info
+    }
 
-func grantAccess(path: String, route: Hotd0gGrantRoute) -> [String: Any] {
-    (Hotd0gExploitShim.grantAccess(forPath: path, route: route) as? [String: Any]) ?? [:]
-}
+    func grantAccess(path: String, route: Hotd0gGrantRoute) -> [String: Any] {
+        let cPath = canonicalPath(path)
+        if isHardDeniedPath(cPath) {
+            return ["ok": 0, "errnoValue": 1, "stage": "hard-denied", "path": cPath]
+        }
 
-func inspectPath(_ path: String) -> [String: Any] {
-    (Hotd0gExploitShim.status(forPath: path) as? [String: Any]) ?? [:]
-}
+        let cached: (granted: Bool, denied: Bool) = grantQueue.sync {
+            (grantedSessionPaths.contains(cPath), deniedSessionPaths.contains(cPath))
+        }
+        if cached.granted {
+            let st = inspectPath(cPath)
+            return ["ok": 1, "cached": true, "resolvedPath": cPath, "after": st]
+        }
+        if cached.denied {
+            return ["ok": 0, "errnoValue": 1, "cached": true, "stage": "session-denied", "path": cPath]
+        }
 
-func listHotd0gPath(_ path: String) -> [String: Any] {
-    (Hotd0gExploitShim.listDirectory(atPath: path) as? [String: Any]) ?? [:]
-}
+        let beforeStatus = inspectPath(cPath)
+        if isReadableOrListable(beforeStatus) {
+            grantQueue.sync { grantedSessionPaths.insert(cPath) }
+            return ["ok": 1, "alreadyAccessible": true, "resolvedPath": cPath, "after": beforeStatus]
+        }
 
-func readHotd0gFile(_ path: String, offset: UInt64 = 0, maxBytes: UInt64 = 65536) -> [String: Any] {
-    (Hotd0gExploitShim.readFile(atPath: path, offset: offset, maxBytes: maxBytes) as? [String: Any]) ?? [:]
-}
+        var res = (Hotd0gExploitShim.grantAccess(forPath: cPath, route: route) as? [String: Any]) ?? [:]
+        var ok = ((res["ok"] as? NSNumber)?.intValue ?? 0) != 0
+        var afterStatus = inspectPath(cPath)
 
-func fetchIdentity() -> [String: Any] {
-    (Hotd0gExploitShim.identity() as? [String: Any]) ?? [:]
-}
+        if !ok && !isReadableOrListable(afterStatus) {
+            let errnoVal = (res["errnoValue"] as? NSNumber)?.intValue ?? 0
+            let stage = (res["stage"] as? String) ?? ""
+            if errnoVal == 1 || stage == "refused" {
+                grantQueue.sync { deniedSessionPaths.insert(cPath) }
+            }
+        } else if isReadableOrListable(afterStatus) {
+            grantQueue.sync { grantedSessionPaths.insert(cPath) }
+            res["ok"] = 1
+        }
+
+        return res
+    }
+
+    @discardableResult
+    func ensureAccess(path: String, preferredRoute: Hotd0gGrantRoute, force: Bool = false) -> Bool {
+        let cPath = canonicalPath(path)
+        if isHardDeniedPath(cPath) { return false }
+
+        if force {
+            grantQueue.sync {
+                grantedSessionPaths.remove(cPath)
+                deniedSessionPaths.remove(cPath)
+            }
+        }
+
+        let cached: (granted: Bool, denied: Bool) = grantQueue.sync {
+            (grantedSessionPaths.contains(cPath), deniedSessionPaths.contains(cPath))
+        }
+        if !force {
+            if cached.granted { return true }
+            if cached.denied { return false }
+        }
+
+        if isReadableOrListable(inspectPath(cPath)) {
+            grantQueue.sync { grantedSessionPaths.insert(cPath) }
+            return true
+        }
+
+        let res = grantAccess(path: cPath, route: preferredRoute)
+        let ok = ((res["ok"] as? NSNumber)?.intValue ?? 0) != 0
+        if ok || isReadableOrListable(inspectPath(cPath)) {
+            grantQueue.sync { grantedSessionPaths.insert(cPath) }
+            return true
+        }
+
+        return false
+    }
+
+    func inspectPath(_ path: String) -> [String: Any] {
+        let cPath = canonicalPath(path)
+        return (Hotd0gExploitShim.status(forPath: cPath) as? [String: Any]) ?? [:]
+    }
+
+    func listHotd0gPath(_ path: String) -> [String: Any] {
+        let cPath = canonicalPath(path)
+        return (Hotd0gExploitShim.listDirectory(atPath: cPath) as? [String: Any]) ?? [:]
+    }
+
+    func readHotd0gFile(_ path: String, offset: UInt64 = 0, maxBytes: UInt64 = 65536) -> [String: Any] {
+        let cPath = canonicalPath(path)
+        if isHardDeniedPath(cPath) {
+            return ["ok": 0, "errnoValue": 1, "size": 0, "path": cPath]
+        }
+        return (Hotd0gExploitShim.readFile(atPath: cPath, offset: offset, maxBytes: maxBytes) as? [String: Any]) ?? [:]
+    }
+
+    func fetchIdentity() -> [String: Any] {
+        (Hotd0gExploitShim.identity() as? [String: Any]) ?? [:]
+    }
 }
