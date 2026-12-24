@@ -518,13 +518,14 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
         path == "/private/var/mobile/Containers" || path.hasPrefix("/private/var/mobile/Containers/")
     }
 
+    private var fidFailedPaths = Set<String>()
+
     private func ensureAccessIfNeeded(engine: Hotd0gEngine, path: String) -> (ok: Bool, summary: String) {
         let initialStatus = engine.inspectPath(path)
         if isAlreadyAccessible(path: path, status: initialStatus) {
             return (true, "direct_ok")
         }
 
-        // Если уже пробовали на этом пути, не зацикливаем viewWillAppear
         guard !attemptedGrantPaths.contains(path) else {
             return (false, "already_attempted")
         }
@@ -555,11 +556,33 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
             }
         }
 
+        let isHardDenied = path.hasSuffix("/.com.apple.mobile_container_manager.metadata.plist")
+            || path == "/private/var/containers/Bundle/Application"
+            || path == "/var/containers/Bundle/Application"
+
+        if !isHardDenied && !fidFailedPaths.contains(path) {
+            let fidRes = engine.grantAccess(path: path, route: .fileID)
+            let fStage = (fidRes["stage"] as? String) ?? "fid"
+            let fErr = (fidRes["error"] as? String) ?? ""
+            let fErrno = (fidRes["errnoValue"] as? NSNumber)?.intValue ?? 0
+            notes.append("hd_fid_grant(\(fStage)\(fErr.isEmpty ? "" : ":\(fErr)"))")
+
+            afterStatus = engine.inspectPath(path)
+            if isAlreadyAccessible(path: path, status: afterStatus) {
+                Hotd0gLogStore.shared.append("GRANT FID OK \(path) via \(notes.joined(separator: ","))")
+                return (true, notes.joined(separator: " -> "))
+            }
+
+            if fStage == "no-inode" || fStage == "refused" || fErrno == 1 {
+                fidFailedPaths.insert(path)
+            }
+        }
+
         let summary = notes.joined(separator: " -> ")
         Hotd0gLogStore.shared.append("GRANT FAIL \(path): \(summary)")
         return (false, summary)
     }
-
+    
     private func listViaFileManagerFallback(at path: String) -> [Hotd0gEntryItem]? {
         let fm = FileManager.default
         guard let names = try? fm.contentsOfDirectory(atPath: path) else { return nil }
