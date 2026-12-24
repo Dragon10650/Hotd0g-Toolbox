@@ -461,6 +461,9 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
     }
 
     @objc private func onRefreshTapped() {
+        let targetPath = canonicalPath(currentPath)
+        attemptedGrantPaths.remove(targetPath)
+        Hotd0gEngine.shared.resetGrantCache()
         reloadDirectory(attemptAutoGrant: true)
     }
 
@@ -604,11 +607,20 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
         let lastComponent = (targetPath as NSString).lastPathComponent
         title = lastComponent.isEmpty ? "/" : lastComponent
 
+        var grantStage = "none"
+        var grantError = ""
+
+        if attemptAutoGrant {
+            let grantResult = ensureAccessIfNeeded(engine: engine, path: targetPath)
+            grantStage = grantResult.summary
+            if !grantResult.ok {
+                grantError = grantResult.summary
+            }
+        }
+
         let status = engine.inspectPath(targetPath)
         let listable = ((status["listable"] as? NSNumber)?.intValue ?? 0) != 0
         let readable = ((status["readable"] as? NSNumber)?.intValue ?? 0) != 0
-        let grantStage = "none"
-        let grantError = ""
 
         let listRes = engine.listHotd0gPath(targetPath)
         let ok = ((listRes["ok"] as? NSNumber)?.intValue ?? 0) != 0
@@ -619,17 +631,18 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
             lastDirectoryErrorText = nil
             statusLabel.textColor = .systemGreen
             statusLabel.text = "ok=1 errno=\(errnoValue) • \(entries.count) эл. • \(targetPath)"
+            Hotd0gLogStore.shared.append("FM OK path=\(targetPath) count=\(entries.count) grant=\(grantStage)")
             tableView.reloadData()
             return
         }
 
-        // Регрессионный fallback для /private/var/mobile/Media и подпапок (включая DCIM)
         if isMediaTreePath(targetPath), (readable || listable || FileManager.default.isReadableFile(atPath: targetPath)),
            let fmItems = listViaFileManagerFallback(at: targetPath) {
             entries = fmItems
             lastDirectoryErrorText = nil
             statusLabel.textColor = ToolboxTheme.accentOrange
             statusLabel.text = "fm_fallback (hd_ok=\(ok ? 1 : 0) errno=\(errnoValue)) • \(entries.count) эл. • \(targetPath)"
+            Hotd0gLogStore.shared.append("FM FALLBACK path=\(targetPath) count=\(entries.count) errno=\(errnoValue)")
             tableView.reloadData()
             return
         }
@@ -647,6 +660,7 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
 
         lastDirectoryErrorText = diag
         NSLog("[Hotd0gFM] list failed: %@", diag)
+        Hotd0gLogStore.shared.append("FM FAIL \(diag)")
 
         entries = []
         statusLabel.textColor = .systemRed
@@ -654,7 +668,6 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
         tableView.reloadData()
     }
 
-    
     private func previewFile(_ item: Hotd0gEntryItem) {
         let res = Hotd0gEngine.shared.readHotd0gFile(item.path, offset: 0, maxBytes: 4096)
         let ok = (res["ok"] as? NSNumber)?.intValue ?? 0
