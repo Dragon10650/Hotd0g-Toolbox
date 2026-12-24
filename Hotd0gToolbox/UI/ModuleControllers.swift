@@ -520,14 +520,28 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
 
     private var fidFailedPaths = Set<String>()
 
-    private func ensureAccessIfNeeded(engine: Hotd0gEngine, path: String) -> (ok: Bool, summary: String) {
+    private func isWritableAccessible(_ status: [String: Any]) -> Bool {
+        ((status["writable"] as? NSNumber)?.intValue ?? 0) != 0
+    }
+
+    private func tokenClassLabel(_ grantRes: [String: Any]) -> String {
+        (grantRes["tokenClass"] as? String) ?? "unknown"
+    }
+
+    private func ensureAccessIfNeeded(
+        engine: Hotd0gEngine,
+        path: String,
+        requireWritable: Bool = false
+    ) -> (ok: Bool, writable: Bool, summary: String) {
         let initialStatus = engine.inspectPath(path)
-        if isAlreadyAccessible(path: path, status: initialStatus) {
-            return (true, "direct_ok")
+        let initialReadable = isAlreadyAccessible(path: path, status: initialStatus)
+        let initialWritable = isWritableAccessible(initialStatus)
+        if initialReadable && (!requireWritable || initialWritable) {
+            return (true, initialWritable, "direct_ok(\(initialWritable ? "rw" : "r"))")
         }
 
         guard !attemptedGrantPaths.contains(path) else {
-            return (false, "already_attempted")
+            return (false, initialWritable, "already_attempted")
         }
         attemptedGrantPaths.insert(path)
 
@@ -535,24 +549,30 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
         let grantRes = engine.grantAccess(path: path, route: .bookmark)
         let gStage = (grantRes["stage"] as? String) ?? "bookmark"
         let gErr = (grantRes["error"] as? String) ?? ""
-        notes.append("hd_grant(\(gStage)\(gErr.isEmpty ? "" : ":\(gErr)"))")
+        notes.append("hd_grant(\(gStage),tok=\(tokenClassLabel(grantRes))\(gErr.isEmpty ? "" : ":\(gErr)"))")
 
         var afterStatus = engine.inspectPath(path)
-        if isAlreadyAccessible(path: path, status: afterStatus) {
-            Hotd0gLogStore.shared.append("GRANT OK \(path) via \(notes.joined(separator: ","))")
-            return (true, notes.joined(separator: " -> "))
+        var afterReadable = isAlreadyAccessible(path: path, status: afterStatus)
+        var afterWritable = isWritableAccessible(afterStatus)
+
+        if afterReadable && (!requireWritable || afterWritable) {
+            Hotd0gLogStore.shared.append("GRANT OK \(path) W:\(afterWritable ? 1 : 0) via \(notes.joined(separator: " -> "))")
+            return (true, afterWritable, notes.joined(separator: " -> "))
         }
 
         if needsPhotosGrant(path: path) {
             let photosRes = engine.grantAccess(path: path, route: .photosProvider)
             let pStage = (photosRes["stage"] as? String) ?? "photos"
             let pErr = (photosRes["error"] as? String) ?? ""
-            notes.append("hd_grant_photos(\(pStage)\(pErr.isEmpty ? "" : ":\(pErr)"))")
+            notes.append("hd_grant_photos(\(pStage),tok=\(tokenClassLabel(photosRes))\(pErr.isEmpty ? "" : ":\(pErr)"))")
 
             afterStatus = engine.inspectPath(path)
-            if isAlreadyAccessible(path: path, status: afterStatus) {
-                Hotd0gLogStore.shared.append("GRANT PHOTOS OK \(path) via \(notes.joined(separator: ","))")
-                return (true, notes.joined(separator: " -> "))
+            afterReadable = isAlreadyAccessible(path: path, status: afterStatus)
+            afterWritable = isWritableAccessible(afterStatus)
+
+            if afterReadable && (!requireWritable || afterWritable) {
+                Hotd0gLogStore.shared.append("GRANT PHOTOS OK \(path) W:\(afterWritable ? 1 : 0) via \(notes.joined(separator: " -> "))")
+                return (true, afterWritable, notes.joined(separator: " -> "))
             }
         }
 
@@ -560,17 +580,20 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
             || path == "/private/var/containers/Bundle/Application"
             || path == "/var/containers/Bundle/Application"
 
-        if !isHardDenied && !fidFailedPaths.contains(path) {
+        if !isHardDenied && !fidFailedPaths.contains(path) && !afterReadable {
             let fidRes = engine.grantAccess(path: path, route: .fileID)
             let fStage = (fidRes["stage"] as? String) ?? "fid"
             let fErr = (fidRes["error"] as? String) ?? ""
             let fErrno = (fidRes["errnoValue"] as? NSNumber)?.intValue ?? 0
-            notes.append("hd_fid_grant(\(fStage)\(fErr.isEmpty ? "" : ":\(fErr)"))")
+            notes.append("hd_fid_grant(\(fStage),tok=\(tokenClassLabel(fidRes))\(fErr.isEmpty ? "" : ":\(fErr)"))")
 
             afterStatus = engine.inspectPath(path)
-            if isAlreadyAccessible(path: path, status: afterStatus) {
-                Hotd0gLogStore.shared.append("GRANT FID OK \(path) via \(notes.joined(separator: ","))")
-                return (true, notes.joined(separator: " -> "))
+            afterReadable = isAlreadyAccessible(path: path, status: afterStatus)
+            afterWritable = isWritableAccessible(afterStatus)
+
+            if afterReadable && (!requireWritable || afterWritable) {
+                Hotd0gLogStore.shared.append("GRANT FID OK \(path) W:\(afterWritable ? 1 : 0) via \(notes.joined(separator: " -> "))")
+                return (true, afterWritable, notes.joined(separator: " -> "))
             }
 
             if fStage == "no-inode" || fStage == "refused" || fErrno == 1 {
@@ -579,8 +602,13 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
         }
 
         let summary = notes.joined(separator: " -> ")
+        if afterReadable {
+            Hotd0gLogStore.shared.append("GRANT RO \(path) W:\(afterWritable ? 1 : 0): \(summary)")
+            return (true, afterWritable, summary)
+        }
+
         Hotd0gLogStore.shared.append("GRANT FAIL \(path): \(summary)")
-        return (false, summary)
+        return (false, afterWritable, summary)
     }
     
     private func listViaFileManagerFallback(at path: String) -> [Hotd0gEntryItem]? {
