@@ -166,47 +166,72 @@ final class Hotd0gEngine {
         return info
     }
 
-    func grantAccess(path: String, route: Hotd0gGrantRoute) -> [String: Any] {
-        let cPath = canonicalPath(path)
-        if isHardDeniedPath(cPath) {
-            return ["ok": 0, "errnoValue": 1, "stage": "hard-denied", "path": cPath]
-        }
+    private func isAncestorReadOnlyBlocked(_ path: String, requireWritable: Bool) -> Bool {
+    guard requireWritable else { return false }
+    let parentData = "/private/var/mobile/Containers/Data"
+    return path == parentData || path.hasPrefix(parentData + "/")
+}
 
+func grantAccess(
+    path: String,
+    route: Hotd0gGrantRoute,
+    requireWritable: Bool = false
+) -> [String: Any] {
+    let cPath = canonicalPath(path)
+    if isHardDeniedPath(cPath) {
+        return ["ok": 0, "errnoValue": 1, "stage": "hard-denied", "path": cPath]
+    }
+
+    let beforeStatus = inspectPath(cPath)
+    let beforeReadable = isReadableOrListable(beforeStatus)
+    let beforeWritable = ((beforeStatus["writable"] as? NSNumber)?.intValue ?? 0) != 0
+
+    // Если нужен RW, не выходим досрочно на R:1/W:0
+    if beforeReadable && (!requireWritable || beforeWritable) {
+        grantQueue.sync { grantedSessionPaths.insert(cPath) }
+        return ["ok": 1, "alreadyAccessible": true, "resolvedPath": cPath, "after": beforeStatus]
+    }
+
+    if !requireWritable && !isAncestorReadOnlyBlocked(cPath, requireWritable: false) {
         let cached: (granted: Bool, denied: Bool) = grantQueue.sync {
             (grantedSessionPaths.contains(cPath), deniedSessionPaths.contains(cPath))
         }
         if cached.granted {
-            let st = inspectPath(cPath)
-            return ["ok": 1, "cached": true, "resolvedPath": cPath, "after": st]
+            return ["ok": 1, "cached": true, "resolvedPath": cPath, "after": beforeStatus]
         }
         if cached.denied {
             return ["ok": 0, "errnoValue": 1, "cached": true, "stage": "session-denied", "path": cPath]
         }
-
-        let beforeStatus = inspectPath(cPath)
-        if isReadableOrListable(beforeStatus) {
-            grantQueue.sync { grantedSessionPaths.insert(cPath) }
-            return ["ok": 1, "alreadyAccessible": true, "resolvedPath": cPath, "after": beforeStatus]
-        }
-
-        var res = (Hotd0gExploitShim.grantAccess(forPath: cPath, route: route) as? [String: Any]) ?? [:]
-        var ok = ((res["ok"] as? NSNumber)?.intValue ?? 0) != 0
-        var afterStatus = inspectPath(cPath)
-
-        if !ok && !isReadableOrListable(afterStatus) {
-            let errnoVal = (res["errnoValue"] as? NSNumber)?.intValue ?? 0
-            let stage = (res["stage"] as? String) ?? ""
-            if errnoVal == 1 || stage == "refused" {
-                grantQueue.sync { deniedSessionPaths.insert(cPath) }
-            }
-        } else if isReadableOrListable(afterStatus) {
-            grantQueue.sync { grantedSessionPaths.insert(cPath) }
-            res["ok"] = 1
-        }
-
-        return res
     }
 
+    // Для контейнеров приложений сначала пробуем целевой путь, а не родительский Data
+    if cPath == "/private/var/mobile/Containers/Data" && requireWritable {
+        let appDataPath = "/private/var/mobile/Containers/Data/Application"
+        _ = Hotd0gExploitShim.grantAccess(forPath: appDataPath, route: route)
+    }
+
+    var res = (Hotd0gExploitShim.grantAccess(forPath: cPath, route: route) as? [String: Any]) ?? [:]
+    let afterStatus = inspectPath(cPath)
+    let afterReadable = isReadableOrListable(afterStatus)
+    let afterWritable = ((afterStatus["writable"] as? NSNumber)?.intValue ?? 0) != 0
+
+    if afterReadable && (!requireWritable || afterWritable) {
+        grantQueue.sync {
+            deniedSessionPaths.remove(cPath)
+            grantedSessionPaths.insert(cPath)
+        }
+        res["ok"] = 1
+    } else if !afterReadable && !requireWritable {
+        let errnoVal = (res["errnoValue"] as? NSNumber)?.intValue ?? 0
+        let stage = (res["stage"] as? String) ?? ""
+        if errnoVal == 1 || stage == "refused" {
+            grantQueue.sync { deniedSessionPaths.insert(cPath) }
+        }
+    }
+
+    return res
+}
+    
     func openDirectoryDiagnostics(path: String, route: Hotd0gGrantRoute) -> [String: Any] {
     let cPath = canonicalPath(path)
     let before = inspectPath(cPath)
