@@ -240,21 +240,36 @@ final class CompatibilityDetailViewController: UIViewController, UITextFieldDele
     @objc private func onGrant() {
         view.endEditing(true)
         let target = currentTarget()
-        let res = Hotd0gEngine.shared.grantAccess(path: target, route: .bookmark)
+        let res = Hotd0gEngine.shared.grantAccess(
+            path: target,
+            route: .bookmark,
+            requireWritable: true,
+            forceBypassCache: true
+        )
         appendLog("hd_grant(\(target)) -> \(res)")
     }
 
     @objc private func onFidGrant() {
         view.endEditing(true)
         let target = currentTarget()
-        let res = Hotd0gEngine.shared.grantAccess(path: target, route: .fileID)
+        let res = Hotd0gEngine.shared.grantAccess(
+            path: target,
+            route: .fileID,
+            requireWritable: true,
+            forceBypassCache: true
+        )
         appendLog("hd_fid_grant(\(target)) -> \(res)")
     }
 
     @objc private func onPhotosGrant() {
         view.endEditing(true)
         let target = currentTarget()
-        let res = Hotd0gEngine.shared.grantAccess(path: target, route: .photosProvider)
+        let res = Hotd0gEngine.shared.grantAccess(
+            path: target,
+            route: .photosProvider,
+            requireWritable: true,
+            forceBypassCache: true
+        )
         appendLog("hd_photos_grant(\(target)) -> \(res)")
     }
 
