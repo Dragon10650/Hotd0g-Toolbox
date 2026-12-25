@@ -543,6 +543,28 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
         (grantRes["tokenClass"] as? String) ?? "unknown"
     }
 
+    private func needsWritableAutoGrant(path: String) -> Bool {
+        let prefixes = [
+            "/private/var/mobile/Containers/Data/Application",
+            "/private/var/mobile/Containers/Data/InternalDaemon",
+            "/private/var/mobile/Containers/Data/PluginKitPlugin",
+            "/private/var/mobile/Containers/Shared/AppGroup",
+            "/private/var/mobile/Media"
+        ]
+        return prefixes.contains { prefix in
+            path == prefix || path.hasPrefix(prefix + "/")
+        }
+    }
+
+
+    private func isHardDeniedForFID(_ path: String) -> Bool {
+        path.hasSuffix("/.com.apple.mobile_container_manager.metadata.plist")
+            || path == "/private/var/containers/Bundle/Application"
+            || path == "/var/containers/Bundle/Application"
+            || path == "/private/var/mobile/Containers/Data/Application"
+            || path == "/private/var/mobile/Containers/Data"
+    }
+
     private func ensureAccessIfNeeded(
         engine: Hotd0gEngine,
         path: String,
@@ -555,13 +577,21 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
             return (true, initialWritable, "direct_ok(\(initialWritable ? "rw" : "r"))")
         }
 
-        guard !attemptedGrantPaths.contains(path) else {
+        let bypassCache = requireWritable && initialReadable && !initialWritable
+        if !bypassCache && attemptedGrantPaths.contains(path) {
             return (false, initialWritable, "already_attempted")
         }
         attemptedGrantPaths.insert(path)
 
         var notes: [String] = []
-        let grantRes = engine.grantAccess(path: path, route: .bookmark)
+
+        // 1. Bookmark с учётом требования RW
+        let grantRes = engine.grantAccess(
+            path: path,
+            route: .bookmark,
+            requireWritable: requireWritable,
+            forceBypassCache: bypassCache
+        )
         let gStage = (grantRes["stage"] as? String) ?? "bookmark"
         let gErr = (grantRes["error"] as? String) ?? ""
         notes.append("hd_grant(\(gStage),tok=\(tokenClassLabel(grantRes))\(gErr.isEmpty ? "" : ":\(gErr)"))")
@@ -569,14 +599,19 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
         var afterStatus = engine.inspectPath(path)
         var afterReadable = isAlreadyAccessible(path: path, status: afterStatus)
         var afterWritable = isWritableAccessible(afterStatus)
-
         if afterReadable && (!requireWritable || afterWritable) {
             Hotd0gLogStore.shared.append("GRANT OK \(path) W:\(afterWritable ? 1 : 0) via \(notes.joined(separator: " -> "))")
             return (true, afterWritable, notes.joined(separator: " -> "))
         }
 
+        // 2. PhotosFileProvider для RW или обхода read-only родителя
         if needsPhotosGrant(path: path) {
-            let photosRes = engine.grantAccess(path: path, route: .photosProvider)
+            let photosRes = engine.grantAccess(
+                path: path,
+                route: .photosProvider,
+                requireWritable: requireWritable,
+                forceBypassCache: true
+            )
             let pStage = (photosRes["stage"] as? String) ?? "photos"
             let pErr = (photosRes["error"] as? String) ?? ""
             notes.append("hd_grant_photos(\(pStage),tok=\(tokenClassLabel(photosRes))\(pErr.isEmpty ? "" : ":\(pErr)"))")
@@ -584,19 +619,20 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
             afterStatus = engine.inspectPath(path)
             afterReadable = isAlreadyAccessible(path: path, status: afterStatus)
             afterWritable = isWritableAccessible(afterStatus)
-
             if afterReadable && (!requireWritable || afterWritable) {
                 Hotd0gLogStore.shared.append("GRANT PHOTOS OK \(path) W:\(afterWritable ? 1 : 0) via \(notes.joined(separator: " -> "))")
                 return (true, afterWritable, notes.joined(separator: " -> "))
             }
         }
 
-        let isHardDenied = path.hasSuffix("/.com.apple.mobile_container_manager.metadata.plist")
-            || path == "/private/var/containers/Bundle/Application"
-            || path == "/var/containers/Bundle/Application"
-
-        if !isHardDenied && !fidFailedPaths.contains(path) && !afterReadable {
-            let fidRes = engine.grantAccess(path: path, route: .fileID)
+        // 3. fileID только если ещё нет доступа и путь не в списке отказанных/тяжёлых
+        if !afterReadable && !isHardDeniedForFID(path) && !fidFailedPaths.contains(path) {
+            let fidRes = engine.grantAccess(
+                path: path,
+                route: .fileID,
+                requireWritable: requireWritable,
+                forceBypassCache: false
+            )
             let fStage = (fidRes["stage"] as? String) ?? "fid"
             let fErr = (fidRes["error"] as? String) ?? ""
             let fErrno = (fidRes["errnoValue"] as? NSNumber)?.intValue ?? 0
@@ -605,12 +641,10 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
             afterStatus = engine.inspectPath(path)
             afterReadable = isAlreadyAccessible(path: path, status: afterStatus)
             afterWritable = isWritableAccessible(afterStatus)
-
             if afterReadable && (!requireWritable || afterWritable) {
                 Hotd0gLogStore.shared.append("GRANT FID OK \(path) W:\(afterWritable ? 1 : 0) via \(notes.joined(separator: " -> "))")
                 return (true, afterWritable, notes.joined(separator: " -> "))
             }
-
             if fStage == "no-inode" || fStage == "refused" || fErrno == 1 {
                 fidFailedPaths.insert(path)
             }
@@ -621,10 +655,10 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
             Hotd0gLogStore.shared.append("GRANT RO \(path) W:\(afterWritable ? 1 : 0): \(summary)")
             return (true, afterWritable, summary)
         }
-
         Hotd0gLogStore.shared.append("GRANT FAIL \(path): \(summary)")
         return (false, afterWritable, summary)
     }
+
     
     private func listViaFileManagerFallback(at path: String) -> [Hotd0gEntryItem]? {
         let fm = FileManager.default
@@ -673,16 +707,22 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
         let lastComponent = (targetPath as NSString).lastPathComponent
         title = lastComponent.isEmpty ? "/" : lastComponent
 
-        var grantStage = "none"
+            var grantStage = "none"
         var grantError = ""
 
         if attemptAutoGrant {
-            let grantResult = ensureAccessIfNeeded(engine: engine, path: targetPath)
+            let wantWritable = needsWritableAutoGrant(path: targetPath)
+            let grantResult = ensureAccessIfNeeded(
+                engine: engine,
+                path: targetPath,
+                requireWritable: wantWritable
+            )
             grantStage = grantResult.summary
             if !grantResult.ok {
                 grantError = grantResult.summary
             }
         }
+
 
         let status = engine.inspectPath(targetPath)
         let listable = ((status["listable"] as? NSNumber)?.intValue ?? 0) != 0
