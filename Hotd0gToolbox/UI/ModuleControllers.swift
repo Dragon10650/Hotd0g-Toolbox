@@ -815,7 +815,7 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
 
         if ok == 1, let dataToSave = rawData, !dataToSave.isEmpty {
             alert.addAction(UIAlertAction(title: "Бэкап в Documents", style: .default) { [weak self] _ in
-                self?.saveBackupToDocuments(fileName: item.name, data: dataToSave)
+                self?.saveBackupToDocuments(fileName: item.name, data: dataToSave, originalPath: item.path)
             })
         }
 
@@ -836,11 +836,15 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
 
         sheet.addAction(UIAlertAction(title: "Сохранить бэкап в Documents", style: .default) { [weak self] _ in
             guard let self = self, let loaded = self.loadFileDataViaHotd0g(item: item, maxBytes: 65536) else { return }
-            self.saveBackupToDocuments(fileName: item.name, data: loaded.data)
+            self.saveBackupToDocuments(fileName: item.name, data: loaded.data, originalPath: item.path)
         })
 
         sheet.addAction(UIAlertAction(title: "Поделиться...", style: .default) { [weak self] _ in
             self?.shareFile(item)
+        })
+
+        sheet.addAction(UIAlertAction(title: "Копировать путь", style: .default) { [weak self] _ in
+            self?.copyFilePath(item)
         })
 
         sheet.addAction(UIAlertAction(title: "Дублировать", style: .default) { [weak self] _ in
@@ -887,7 +891,7 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
 
     private func deleteFile(_ item: Hotd0gEntryItem) {
         if let loaded = loadFileDataViaHotd0g(item: item, maxBytes: 1_048_576), !loaded.data.isEmpty {
-            saveBackupToDocuments(fileName: item.name, data: loaded.data)
+            saveBackupToDocuments(fileName: item.name, data: loaded.data, originalPath: item.path)
         }
 
         do {
@@ -944,6 +948,13 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
             showBackupResultAlert(title: "Ошибка шаринга", message: error.localizedDescription)
         }
     }
+
+    private func copyFilePath(_ item: Hotd0gEntryItem) {
+        let normalizedPath = canonicalPath(item.path)
+        UIPasteboard.general.string = normalizedPath
+        showBackupResultAlert(title: "Путь скопирован", message: normalizedPath)
+    }
+
 
     private func duplicateFile(_ item: Hotd0gEntryItem) {
         guard let loaded = loadFileDataViaHotd0g(item: item, maxBytes: 1_048_576) else { return }
@@ -1067,7 +1078,7 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
                 return
             }
 
-            self.saveBackupToDocuments(fileName: item.name, data: loaded.data)
+            self.saveBackupToDocuments(fileName: item.name, data: loaded.data, originalPath: item.path)
 
             do {
                 try finalData.write(to: URL(fileURLWithPath: item.path), options: .atomic)
@@ -1126,8 +1137,12 @@ final class FileManagerBrowserViewController: UIViewController, UITableViewDataS
 
         try data.write(to: targetURL, options: .atomic)
         if let orig = originalPath, !orig.isEmpty {
-            Hotd0gBackupManifest.recordOriginalPath(orig, forBackupFileName: backupFileName)
+            Hotd0gBackupManifest.recordOriginalPath(
+                canonicalPath(orig),
+                forBackupFileName: backupFileName
+            )
         }
+
         showBackupResultAlert(
             title: "Бэкап сохранён",
             message: "Файл сохранён (\(data.count) Б):\nHotd0gBackups/\(backupFileName)"
