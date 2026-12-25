@@ -172,10 +172,11 @@ final class Hotd0gEngine {
     return path == parentData || path.hasPrefix(parentData + "/")
 }
 
-func grantAccess(
+    func grantAccess(
     path: String,
     route: Hotd0gGrantRoute,
-    requireWritable: Bool = false
+    requireWritable: Bool = false,
+    forceBypassCache: Bool = false
 ) -> [String: Any] {
     let cPath = canonicalPath(path)
     if isHardDeniedPath(cPath) {
@@ -186,13 +187,13 @@ func grantAccess(
     let beforeReadable = isReadableOrListable(beforeStatus)
     let beforeWritable = ((beforeStatus["writable"] as? NSNumber)?.intValue ?? 0) != 0
 
-    // Если нужен RW, не выходим досрочно на R:1/W:0
-    if beforeReadable && (!requireWritable || beforeWritable) {
+    // Не выходим досрочно, если нужен RW, а текущий доступ только R/O
+    if !forceBypassCache && beforeReadable && (!requireWritable || beforeWritable) {
         grantQueue.sync { grantedSessionPaths.insert(cPath) }
         return ["ok": 1, "alreadyAccessible": true, "resolvedPath": cPath, "after": beforeStatus]
     }
 
-    if !requireWritable && !isAncestorReadOnlyBlocked(cPath, requireWritable: false) {
+    if !requireWritable && !forceBypassCache {
         let cached: (granted: Bool, denied: Bool) = grantQueue.sync {
             (grantedSessionPaths.contains(cPath), deniedSessionPaths.contains(cPath))
         }
@@ -202,12 +203,6 @@ func grantAccess(
         if cached.denied {
             return ["ok": 0, "errnoValue": 1, "cached": true, "stage": "session-denied", "path": cPath]
         }
-    }
-
-    // Для контейнеров приложений сначала пробуем целевой путь, а не родительский Data
-    if cPath == "/private/var/mobile/Containers/Data" && requireWritable {
-        let appDataPath = "/private/var/mobile/Containers/Data/Application"
-        _ = Hotd0gExploitShim.grantAccess(forPath: appDataPath, route: route)
     }
 
     var res = (Hotd0gExploitShim.grantAccess(forPath: cPath, route: route) as? [String: Any]) ?? [:]
