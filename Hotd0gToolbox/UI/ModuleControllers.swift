@@ -1349,14 +1349,33 @@ final class AppDataManagerViewController: UIViewController, UITableViewDataSourc
     }
 
     private func checkAccess(for entry: AppContainerEntry) {
-        let grantRes = Hotd0gEngine.shared.grantAccess(path: entry.rootPath, route: .bookmark)
-        let statusRes = Hotd0gEngine.shared.inspectPath(entry.rootPath)
+        let engine = Hotd0gEngine.shared
+        var grantRes = engine.grantAccess(
+            path: entry.rootPath,
+            route: .bookmark,
+            requireWritable: true,
+            forceBypassCache: true
+        )
+        var statusRes = engine.inspectPath(entry.rootPath)
+        let writable = ((statusRes["writable"] as? NSNumber)?.intValue ?? 0) != 0
+
+        if !writable {
+            grantRes = engine.grantAccess(
+                path: entry.rootPath,
+                route: .photosProvider,
+                requireWritable: true,
+                forceBypassCache: true
+            )
+            statusRes = engine.inspectPath(entry.rootPath)
+        }
+
         reloadContainers()
         showInfoAlert(
             title: "Диагностика: \(entry.name)",
             message: "grant: \(grantRes)\n\nstatus: \(statusRes)"
         )
     }
+
 
     private func showInfoAlert(title: String, message: String) {
         let alert = UIAlertController(title: title, message: String(message.prefix(1500)), preferredStyle: .alert)
