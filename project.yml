@@ -17,6 +17,8 @@ targets:
     platform: iOS
     sources:
       - path: Hotd0gToolbox
+        excludes:
+          - "Tests/**"
       - path: Assets.xcassets
         buildPhase: resources
     settings:
