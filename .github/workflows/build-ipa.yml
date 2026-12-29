@@ -2,8 +2,15 @@ name: Build Hotd0gToolbox IPA
 
 on:
   workflow_dispatch:
-  push:
-    branches: [ "main" ]
+    inputs:
+      tag_pre_release:
+        description: "Создать pre-release тег nightly-YYYY-MM-DD"
+        required: false
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
 
 jobs:
   build:
