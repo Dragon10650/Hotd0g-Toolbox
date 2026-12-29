@@ -1,4 +1,4 @@
-[en](README.md)|**ru**
+[en](README.md) | **ru**
 
 <div>
   <img src="Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png" alt="Иконка приложения" width="120">
