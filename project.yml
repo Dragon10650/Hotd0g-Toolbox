@@ -9,7 +9,7 @@ targets:
     type: application
     platform: iOS
     sources:
-      - path: Sources
+      - path: Hotd0gToolbox
       - path: Assets.xcassets
         buildPhase: resources
     settings:
