@@ -2,7 +2,6 @@
 #import <UIKit/UIKit.h>
 
 #import "Hotd0gExploitShim.h"
-#import "Hotd0gExploitShim.m"
 
 static NSString * const kHDTendiesErrorDomain = @"com.hotd0gtoolbox.tendies";
 static NSString * const kHDTendiesDefaultTargetDir = @"/private/var/mobile/Library/SpringBoard";
