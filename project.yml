@@ -5,6 +5,13 @@ options:
     iOS: "15.0"
 
 targets:
+  Hotd0gToolboxTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Hotd0gToolbox/Tests
+    dependencies:
+      - target: Hotd0gToolbox
   Hotd0gToolbox:
     type: application
     platform: iOS
