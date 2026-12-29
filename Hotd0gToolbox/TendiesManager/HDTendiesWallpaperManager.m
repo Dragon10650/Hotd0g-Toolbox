@@ -72,7 +72,8 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
     }
 
     NSDictionary *attrs = [fm attributesOfItemAtPath:fileURL.path error:error];
-    if ([[attrs[NSFileSize] unsignedLongLongValue] == 0]) {
+    unsigned long long fileSize = [attrs[NSFileSize] unsignedLongLongValue];
+    if (fileSize == 0) {
         if (error) {
             *error = [self errorWithCode:HDTendiesErrorEmptyFile
                              description:@"Файл .tendies пуст (0 байт)."];
