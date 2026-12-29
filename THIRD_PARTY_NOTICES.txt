@@ -1,0 +1,27 @@
+THIRD-PARTY NOTICES
+Hotd0g Toolbox (com.hotd0gtoolbox.app)
+
+This project uses or references third-party research, proof-of-concept (PoC)
+code, and developer tooling. Keep this file aligned with LICENSE (GPL-3.0) and
+verify exact upstream URLs, commit hashes, and copyright headers before
+publishing binary releases (.ipa).
+
+--------------------------------------------------------------------------------
+INCLUDED / ADAPTED COMPONENTS
+--------------------------------------------------------------------------------
+
+Component: lostfnm/hotd0g
+Role:      Core sandbox grant primitives and integration shims used by the
+           toolbox engine.
+License:   GNU General Public License v3.0 (GPL-3.0)
+Upstream:  https://github.com/lostfnm/hotd0g
+           (SHA: 74196365492f8c1132587869b60984aa7f8ab978)
+Location:  Hotd0gToolbox/Hotd0gEngine/Upstream
+Changes:   Integrated into application controllers
+           (FileManagerBrowserViewController, AppDataManagerViewController),
+           grant cascade (bookmark / hd_grant -> photosProvider /
+           hd_photos_grant -> fileID / hd_fid_grant), and backup/diagnostic
+           flows.
+Notes:     Because hotd0g is licensed under GPL-3.0, distributed builds and
+           derivative works must preserve GPL-3.0 terms, copyright notices, and
+           corresponding source/build-script availability.
