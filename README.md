@@ -78,4 +78,4 @@ An iOS utility built on top of the `lostfnm/hotd0g` PoC for sandbox exploration,
 
 This project is licensed under the GNU General Public License v3.0 — see [LICENSE](LICENSE).
 
-Details about dependency authors and licenses can be found in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Details about dependency authors and licenses can be found in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
