@@ -9,11 +9,13 @@ targets:
     type: application
     platform: iOS
     sources:
-      - path: Hotd0gToolbox
-        excludes:
-          - "Tests/**"
+      - path: Sources
+      - path: Assets.xcassets
+        buildPhase: resources
     settings:
       base:
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        INFOPLIST_KEY_CFBundleIconName: AppIcon
         PRODUCT_BUNDLE_IDENTIFIER: com.hotd0gtoolbox.app
         INFOPLIST_FILE: Hotd0gToolbox/Resources/Info.plist
         SWIFT_OBJC_BRIDGING_HEADER: Hotd0gToolbox/Hotd0gEngine/Hotd0gBridge.h
