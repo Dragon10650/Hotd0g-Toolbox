@@ -76,4 +76,4 @@
 ## Лицензия и атрибуция
 Проект распространяется под лицензией GNU General Public License v3.0, просмотреть - [LICENSE](LICENSE).
 
-Сведения об авторах и лицензиях зависимостей можно просмотреть в файле [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Сведения об авторах и лицензиях зависимостей можно просмотреть в файле [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
