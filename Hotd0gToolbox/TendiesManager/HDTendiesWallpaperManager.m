@@ -7,7 +7,7 @@ static NSString * const kHDPosterBoardBundleID = @"com.apple.PosterBoard";
 static NSString * const kHDDefaultStorageSubpath =
     @"Library/Application Support/PRBPosterExtensionDataStore/61/Extensions/com.apple.WallpaperKit.CollectionsPoster/descriptors";
 
-typedef NSENUM(NSInteger, HDTendiesErrorCode) {
+typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
     HDTendiesErrorInvalidFile = 1001,
     HDTendiesErrorEmptyFile = 1002,
     HDTendiesErrorContainerNotFound = 1003,
