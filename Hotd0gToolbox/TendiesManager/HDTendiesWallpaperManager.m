@@ -1,17 +1,18 @@
 #import "HDTendiesWallpaperManager.h"
 #import <UIKit/UIKit.h>
-
-#import "Hotd0gExploitShim.h"
+#import <dlfcn.h>
 
 static NSString * const kHDTendiesErrorDomain = @"com.hotd0gtoolbox.tendies";
-static NSString * const kHDTendiesDefaultTargetDir = @"/private/var/mobile/Library/SpringBoard";
+static NSString * const kHDPosterBoardBundleID = @"com.apple.PosterBoard";
+static NSString * const kHDDefaultStorageSubpath =
+    @"Library/Application Support/PRBPosterExtensionDataStore/61/Extensions/com.apple.WallpaperKit.CollectionsPoster/descriptors";
 
-typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
+typedef NSENUM(NSInteger, HDTendiesErrorCode) {
     HDTendiesErrorInvalidFile = 1001,
-    HDTendiesErrorEmptyFile   = 1002,
-    HDTendiesErrorBackupFail  = 1003,
-    HDTendiesErrorGrantFail   = 1004,
-    HDTendiesErrorWriteFail   = 1005,
+    HDTendiesErrorEmptyFile = 1002,
+    HDTendiesErrorContainerNotFound = 1003,
+    HDTendiesErrorGrantFail = 1004,
+    HDTendiesErrorWriteFail = 1005,
 };
 
 @implementation HDTendiesBackupEntry
@@ -36,9 +37,54 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
     self = [super init];
     if (self) {
         _workQueue = dispatch_queue_create("com.hotd0gtoolbox.tendies.queue", DISPATCH_QUEUE_SERIAL);
-        _targetDirectory = kHDTendiesDefaultTargetDir;
+        _wallpaperStorageSubpath = kHDDefaultStorageSubpath;
     }
     return self;
+}
+
+#pragma mark - PosterBoard Container Resolution
+
+- (nullable NSString *)discoverPosterBoardContainerPath {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSArray<NSString *> *roots = @[
+        @"/private/var/mobile/Containers/Data/Application",
+        @"/private/var/mobile/Containers/Shared/AppGroup"
+    ];
+
+    for (NSString *root in roots) {
+        NSArray<NSString *> *entries = [fm contentsOfDirectoryAtPath:root error:nil];
+        for (NSString *entry in entries) {
+            NSString *containerPath = [root stringByAppendingPathComponent:entry];
+            NSString *metaPath = [containerPath stringByAppendingPathComponent:@".com.apple.mobile_container_manager.metadata.plist"];
+            NSDictionary *meta = [NSDictionary dictionaryWithContentsOfFile:metaPath];
+            if ([meta[@"MCMMetadataIdentifier"] isEqualToString:kHDPosterBoardBundleID]) {
+                return containerPath;
+            }
+        }
+    }
+    return nil;
+}
+
+- (nullable NSString *)resolvePosterBoardStorageDirectory {
+    if (self.targetDirectory.length > 0) {
+        return self.targetDirectory;
+    }
+
+    NSString *container = self.posterBoardContainerPath;
+    if (container.length == 0) {
+        container = [self discoverPosterBoardContainerPath];
+        if (container.length > 0) {
+            self.posterBoardContainerPath = container;
+            [self emitLevel:@"INFO" format:@"[Tendies] Найден контейнер PosterBoard: %@", container];
+        }
+    }
+
+    if (container.length == 0) {
+        return nil;
+    }
+
+    NSString *subpath = self.wallpaperStorageSubpath.length > 0 ? self.wallpaperStorageSubpath : kHDDefaultStorageSubpath;
+    return [container stringByAppendingPathComponent:subpath];
 }
 
 #pragma mark - Validation
@@ -47,8 +93,7 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
                               error:(NSError * _Nullable * _Nullable)error {
     if (!fileURL || !fileURL.isFileURL) {
         if (error) {
-            *error = [self errorWithCode:HDTendiesErrorInvalidFile
-                             description:@"Некорректный путь к файлу .tendies."];
+            *error = [self errorWithCode:HDTendiesErrorInvalidFile description:@"Некорректный путь к файлу .tendies."];
         }
         return NO;
     }
@@ -57,16 +102,14 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
     BOOL isDir = NO;
     if (![fm fileExistsAtPath:fileURL.path isDirectory:&isDir] || isDir) {
         if (error) {
-            *error = [self errorWithCode:HDTendiesErrorInvalidFile
-                             description:@"Файл .tendies не найден или является директорией."];
+            *error = [self errorWithCode:HDTendiesErrorInvalidFile description:@"Файл .tendies не найден."];
         }
         return NO;
     }
 
     if (![fileURL.pathExtension.lowercaseString isEqualToString:@"tendies"]) {
         if (error) {
-            *error = [self errorWithCode:HDTendiesErrorInvalidFile
-                             description:@"Ожидается файл с расширением .tendies."];
+            *error = [self errorWithCode:HDTendiesErrorInvalidFile description:@"Ожидается расширение .tendies."];
         }
         return NO;
     }
@@ -75,8 +118,7 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
     unsigned long long fileSize = [attrs[NSFileSize] unsignedLongLongValue];
     if (fileSize == 0) {
         if (error) {
-            *error = [self errorWithCode:HDTendiesErrorEmptyFile
-                             description:@"Файл .tendies пуст (0 байт)."];
+            *error = [self errorWithCode:HDTendiesErrorEmptyFile description:@"Файл .tendies пуст (0 байт)."];
         }
         return NO;
     }
@@ -87,8 +129,7 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
 
     if (header.length < 4) {
         if (error) {
-            *error = [self errorWithCode:HDTendiesErrorInvalidFile
-                             description:@"Не удалось прочитать заголовок пакета."];
+            *error = [self errorWithCode:HDTendiesErrorInvalidFile description:@"Не удалось прочитать заголовок пакета."];
         }
         return NO;
     }
@@ -99,12 +140,10 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
                         (bytes[2] == 0x05 && bytes[3] == 0x06)));
     if (!isZipMagic) {
         if (error) {
-            *error = [self errorWithCode:HDTendiesErrorInvalidFile
-                             description:@"Заголовок файла не соответствует формату .tendies (ZIP)."];
+            *error = [self errorWithCode:HDTendiesErrorInvalidFile description:@"Заголовок не соответствует ZIP/.tendies."];
         }
         return NO;
     }
-
     return YES;
 }
 
@@ -117,24 +156,29 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
     dispatch_async(self.workQueue, ^{
         NSError *validationError = nil;
         if (![self validateTendiesPackageAtURL:fileURL error:&validationError]) {
-            [self emitLevel:@"ERROR" format:@"[Tendies] Валидация не пройдена: %@", validationError.localizedDescription];
+            [self emitLevel:@"ERROR" format:@"[Tendies] Валидация: %@", validationError.localizedDescription];
             [self finishOnMain:completion success:NO message:validationError.localizedDescription];
             return;
         }
 
-        NSString *targetDir = self.targetDirectory.length > 0 ? self.targetDirectory : kHDTendiesDefaultTargetDir;
-        NSString *targetFilePath = [targetDir stringByAppendingPathComponent:fileURL.lastPathComponent];
-
-        [self emitLevel:@"INFO" format:@"[Tendies] Применение %@ -> %@", fileURL.lastPathComponent, targetDir];
-
-        if (![self acquireWritableGrantForPath:targetDir forceBypassCache:forceBypassCache]) {
-            NSString *msg = [NSString stringWithFormat:@"Нет W:1 доступа к %@", targetDir];
+        NSString *targetDir = [self resolvePosterBoardStorageDirectory];
+        if (targetDir.length == 0) {
+            NSString *msg = @"Не найден контейнер com.apple.PosterBoard. Укажите posterBoardContainerPath вручную.";
             [self emitLevel:@"ERROR" format:@"[Tendies] %@", msg];
             [self finishOnMain:completion success:NO message:msg];
             return;
         }
 
         NSFileManager *fm = [NSFileManager defaultManager];
+        NSString *grantTarget = [fm fileExistsAtPath:targetDir] ? targetDir : targetDir.stringByDeletingLastPathComponent;
+        if (![self acquireWritableGrantForPath:grantTarget forceBypassCache:forceBypassCache]) {
+            NSString *msg = [NSString stringWithFormat:@"Нет W:1 доступа к %@", grantTarget];
+            [self emitLevel:@"ERROR" format:@"[Tendies] %@", msg];
+            [self finishOnMain:completion success:NO message:msg];
+            return;
+        }
+
+        NSString *targetFilePath = [targetDir stringByAppendingPathComponent:fileURL.lastPathComponent];
         if (createBackup && [fm fileExistsAtPath:targetFilePath]) {
             NSError *backupError = nil;
             NSString *backupPath = [self saveBackupToDocumentsForOriginalPath:targetFilePath error:&backupError];
@@ -144,7 +188,7 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
                 [self finishOnMain:completion success:NO message:msg];
                 return;
             }
-            [self emitLevel:@"INFO" format:@"[Tendies] Бэкап создан: %@", backupPath];
+            [self emitLevel:@"INFO" format:@"[Tendies] Бэкап: %@", backupPath];
         }
 
         NSError *writeError = nil;
@@ -155,7 +199,7 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
             return;
         }
 
-        [self emitLevel:@"INFO" format:@"[Tendies] Записано: %@", targetFilePath];
+        [self emitLevel:@"INFO" format:@"[Tendies] Записано в descriptors: %@", targetFilePath];
         [self finishOnMain:completion success:YES message:nil];
     });
 }
@@ -180,8 +224,7 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
         NSDictionary *meta = [NSDictionary dictionaryWithContentsOfFile:metaPath];
         NSString *originalPath = meta[@"originalPath"];
         NSString *backupPath = meta[@"backupPath"];
-        if (!originalPath.length || !backupPath.length) continue;
-        if (![fm fileExistsAtPath:backupPath]) continue;
+        if (!originalPath.length || !backupPath.length || ![fm fileExistsAtPath:backupPath]) continue;
 
         HDTendiesBackupEntry *entry = [HDTendiesBackupEntry new];
         entry.originalPath = originalPath;
@@ -207,8 +250,6 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
         }
 
         NSString *targetDir = entry.originalPath.stringByDeletingLastPathComponent;
-        [self emitLevel:@"INFO" format:@"[Tendies] Откат %@ -> %@", entry.backupPath.lastPathComponent, entry.originalPath];
-
         if (![self acquireWritableGrantForPath:targetDir forceBypassCache:forceBypassCache]) {
             NSString *msg = [NSString stringWithFormat:@"Нет W:1 доступа для отката в %@", targetDir];
             [self emitLevel:@"ERROR" format:@"[Tendies] %@", msg];
@@ -217,11 +258,10 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
         }
 
         NSError *writeError = nil;
-        NSURL *backupURL = [NSURL fileURLWithPath:entry.backupPath];
-        if (![self atomicCopyFromURL:backupURL toPath:entry.originalPath error:&writeError]) {
-            NSString *msg = [NSString stringWithFormat:@"Ошибка отката: %@", writeError.localizedDescription];
-            [self emitLevel:@"ERROR" format:@"[Tendies] %@", msg];
-            [self finishOnMain:completion success:NO message:msg];
+        if (![self atomicCopyFromURL:[NSURL fileURLWithPath:entry.backupPath]
+                              toPath:entry.originalPath
+                               error:&writeError]) {
+            [self finishOnMain:completion success:NO message:writeError.localizedDescription];
             return;
         }
 
@@ -239,8 +279,8 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
     }
 
     NSString *timestamp = [NSString stringWithFormat:@"%.0f", [NSDate date].timeIntervalSince1970];
-    NSString *backupName = [NSString stringWithFormat:@"%@_%@", timestamp, originalPath.lastPathComponent];
-    NSString *backupPath = [backupsDir stringByAppendingPathComponent:backupName];
+    NSString *backupPath = [backupsDir stringByAppendingPathComponent:
+                            [NSString stringWithFormat:@"%@_%@", timestamp, originalPath.lastPathComponent]];
 
     if (![fm copyItemAtPath:originalPath toPath:backupPath error:error]) {
         return nil;
@@ -251,8 +291,7 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
         @"backupPath": backupPath,
         @"createdAt": timestamp
     };
-    NSString *metaPath = [backupPath stringByAppendingPathExtension:@"meta.plist"];
-    [meta writeToFile:metaPath atomically:YES];
+    [meta writeToFile:[backupPath stringByAppendingPathExtension:@"meta.plist"] atomically:YES];
     return backupPath;
 }
 
@@ -260,36 +299,32 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
 
 - (BOOL)acquireWritableGrantForPath:(NSString *)path
                    forceBypassCache:(BOOL)forceBypassCache {
-    [self emitLevel:@"INFO" format:@"[Tendies][Grant] W:1 для %@ (bypassCache=%d)", path, forceBypassCache];
-
+    [self emitLevel:@"INFO" format:@"[Tendies][Grant] W:1 для %@ (bypass=%d)", path, forceBypassCache];
     if ([self tryBookmarkGrantForPath:path requireWritable:YES forceBypassCache:forceBypassCache]) {
-        [self emitLevel:@"INFO" format:@"[Tendies][Grant] OK: hd_grant (bookmark)"];
+        [self emitLevel:@"INFO" format:@"[Tendies][Grant] OK: hd_grant"];
         return YES;
     }
     if ([self tryPhotosGrantForPath:path requireWritable:YES forceBypassCache:forceBypassCache]) {
-        [self emitLevel:@"WARN" format:@"[Tendies][Grant] OK: hd_photos_grant (photosProvider)"];
+        [self emitLevel:@"WARN" format:@"[Tendies][Grant] OK: hd_photos_grant"];
         return YES;
     }
     if ([self tryFileIDGrantForPath:path requireWritable:YES forceBypassCache:forceBypassCache]) {
-        [self emitLevel:@"WARN" format:@"[Tendies][Grant] OK: hd_fid_grant (fileID)"];
+        [self emitLevel:@"WARN" format:@"[Tendies][Grant] OK: hd_fid_grant"];
         return YES;
     }
     return NO;
 }
 
 - (BOOL)tryBookmarkGrantForPath:(NSString *)path requireWritable:(BOOL)writable forceBypassCache:(BOOL)bypass {
-    // TODO: Подключить hd_grant
-    return NO;
+    return NO; // Подключить hd_grant
 }
 
 - (BOOL)tryPhotosGrantForPath:(NSString *)path requireWritable:(BOOL)writable forceBypassCache:(BOOL)bypass {
-    // TODO: Подключить hd_photos_grant
-    return NO;
+    return NO; // Подключить hd_photos_grant
 }
 
 - (BOOL)tryFileIDGrantForPath:(NSString *)path requireWritable:(BOOL)writable forceBypassCache:(BOOL)bypass {
-    // TODO: Подключить hd_fid_grant
-    return NO;
+    return NO; // Подключить hd_fid_grant
 }
 
 #pragma mark - Atomic Write
@@ -310,22 +345,32 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
     NSURL *destURL = [NSURL fileURLWithPath:destinationPath];
     NSURL *tempURL = [NSURL fileURLWithPath:tempPath];
 
-    BOOL ok = NO;
-    if ([fm fileExistsAtPath:destinationPath]) {
-        ok = [fm replaceItemAtURL:destURL
-                    withItemAtURL:tempURL
-                   backupItemName:nil
-                          options:NSFileManagerItemReplacementUsingNewMetadataOnly
-                 resultingItemURL:nil
-                            error:error];
-    } else {
-        ok = [fm moveItemAtURL:tempURL toURL:destURL error:error];
-    }
+    BOOL ok = [fm fileExistsAtPath:destinationPath]
+        ? [fm replaceItemAtURL:destURL withItemAtURL:tempURL backupItemName:nil
+                       options:NSFileManagerItemReplacementUsingNewMetadataOnly resultingItemURL:nil error:error]
+        : [fm moveItemAtURL:tempURL toURL:destURL error:error];
 
     if (!ok) {
         [fm removeItemAtPath:tempPath error:nil];
     }
     return ok;
+}
+
+#pragma mark - Respring
+
+- (void)respringWithCompletion:(nullable HDTendiesApplyCompletion)completion {
+    dispatch_async(self.workQueue, ^{
+        [self emitLevel:@"INFO" format:@"[Tendies] Запрос респринга для обновления PosterBoard"];
+
+        void *handle = dlopen("/System/Library/PrivateFrameworks/FrontBoardServices.framework/FrontBoardServices", RTLD_LAZY);
+        if (handle) {
+            dlclose(handle);
+        }
+
+        NSString *msg = @"Респринг недоступен в текущем контексте прав. Выполните респринг через ваш эксплойт/твик.";
+        [self emitLevel:@"WARN" format:@"[Tendies] %@", msg];
+        [self finishOnMain:completion success:NO message:msg];
+    });
 }
 
 #pragma mark - Logging & Helpers
@@ -337,7 +382,6 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
     va_end(args);
 
     NSLog(@"[%@] %@", level, message);
-
     HDTendiesLogHandler handler = self.logHandler;
     if (handler) {
         handler(level, message);
@@ -345,14 +389,10 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
 }
 
 - (NSError *)errorWithCode:(HDTendiesErrorCode)code description:(NSString *)description {
-    return [NSError errorWithDomain:kHDTendiesErrorDomain
-                               code:code
-                           userInfo:@{NSLocalizedDescriptionKey: description}];
+    return [NSError errorWithDomain:kHDTendiesErrorDomain code:code userInfo:@{NSLocalizedDescriptionKey: description}];
 }
 
-- (void)finishOnMain:(HDTendiesApplyCompletion)completion
-             success:(BOOL)success
-             message:(nullable NSString *)message {
+- (void)finishOnMain:(HDTendiesApplyCompletion)completion success:(BOOL)success message:(nullable NSString *)message {
     if (!completion) return;
     dispatch_async(dispatch_get_main_queue(), ^{
         completion(success, message);
