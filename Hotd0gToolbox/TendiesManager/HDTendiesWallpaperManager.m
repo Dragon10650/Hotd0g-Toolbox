@@ -1,4 +1,5 @@
 #import "HDTendiesWallpaperManager.h"
+#import "Hotd0gExploitShim.m"
 #import <UIKit/UIKit.h>
 #import <dlfcn.h>
 
@@ -7,6 +8,12 @@ static NSString * const kHDPosterBoardBundleID = @"com.apple.PosterBoard";
 static NSString * const kHDSavedContainerOverrideKey = @"com.hotd0gtoolbox.tendies.posterboard.override";
 static NSString * const kHDDefaultStorageSubpath =
     @"Library/Application Support/PRBPosterExtensionDataStore/61/Extensions/com.apple.WallpaperKit.CollectionsPoster/descriptors";
+
+typedef NS_ENUM(NSInteger, HDTendiesGrantRouteValue) {
+    HDTendiesGrantRouteBookmark = 0,
+    HDTendiesGrantRouteFileID = 1,
+    HDTendiesGrantRoutePhotosProvider = 2,
+};
 
 typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
     HDTendiesErrorInvalidFile = 1001,
@@ -417,6 +424,22 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
 - (BOOL)acquireWritableGrantForPath:(NSString *)path
                    forceBypassCache:(BOOL)forceBypassCache {
     [self emitLevel:@"INFO" format:@"[Tendies][Grant] W:1 для %@ (bypass=%d)", path, forceBypassCache];
+
+    if ([self tryGrantCascadeForPath:path forceBypassCache:forceBypassCache]) {
+        return YES;
+    }
+
+    NSString *containerRoot = self.posterBoardContainerPath;
+    if (containerRoot.length > 0 && ![containerRoot isEqualToString:path]) {
+        [self emitLevel:@"WARN" format:@"[Tendies][Grant] Повтор W:1 на корень контейнера: %@", containerRoot];
+        return [self tryGrantCascadeForPath:containerRoot forceBypassCache:forceBypassCache];
+    }
+
+    return NO;
+}
+
+- (BOOL)tryGrantCascadeForPath:(NSString *)path
+              forceBypassCache:(BOOL)forceBypassCache {
     if ([self tryBookmarkGrantForPath:path requireWritable:YES forceBypassCache:forceBypassCache]) {
         [self emitLevel:@"INFO" format:@"[Tendies][Grant] OK: hd_grant"];
         return YES;
@@ -432,20 +455,36 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
     return NO;
 }
 
+
+- (BOOL)runGrantRoute:(Hotd0gGrantRoute)route path:(NSString *)path name:(NSString *)name {
+    if (path.length == 0) return NO;
+
+    NSDictionary *res = [Hotd0gGrantManager grantAccessForPath:path route:route];
+    BOOL ok = [res[@"ok"] boolValue];
+    if (!ok) {
+        [self emitLevel:@"WARN" format:@"[Tendies][Grant] %@ не дал доступ к %@: %@",
+         name, path, res[@"error"] ?: @"unknown"];
+        return NO;
+    }
+    [self emitLevel:@"INFO" format:@"[Tendies][Grant] %@ OK для %@", name, path];
+    return YES;
+}
+
 - (BOOL)tryBookmarkGrantForPath:(NSString *)path requireWritable:(BOOL)writable forceBypassCache:(BOOL)bypass {
-    (void)path; (void)writable; (void)bypass;
-    return NO; // Подключить hd_grant
+    (void)writable; (void)bypass;
+    return [self runGrantRoute:Hotd0gGrantRouteBookmark path:path name:@"hd_grant"];
 }
 
 - (BOOL)tryPhotosGrantForPath:(NSString *)path requireWritable:(BOOL)writable forceBypassCache:(BOOL)bypass {
-    (void)path; (void)writable; (void)bypass;
-    return NO; // Подключить hd_photos_grant
+    (void)writable; (void)bypass;
+    return [self runGrantRoute:Hotd0gGrantRoutePhotosProvider path:path name:@"hd_photos_grant"];
 }
 
 - (BOOL)tryFileIDGrantForPath:(NSString *)path requireWritable:(BOOL)writable forceBypassCache:(BOOL)bypass {
-    (void)path; (void)writable; (void)bypass;
-    return NO; // Подключить hd_fid_grant
+    (void)writable; (void)bypass;
+    return [self runGrantRoute:Hotd0gGrantRouteFileID path:path name:@"hd_fid_grant"];
 }
+
 
 #pragma mark - Atomic Write
 
