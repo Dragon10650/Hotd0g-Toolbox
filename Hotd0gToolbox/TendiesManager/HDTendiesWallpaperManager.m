@@ -1,5 +1,5 @@
 #import "HDTendiesWallpaperManager.h"
-#import "Hotd0gEngine/Hotd0gExploitShim.m"
+#import "Hotd0gExploitShim.h"
 #import <UIKit/UIKit.h>
 #import <dlfcn.h>
 
