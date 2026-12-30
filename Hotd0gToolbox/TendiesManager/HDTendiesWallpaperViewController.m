@@ -41,6 +41,11 @@
         : @"Цель: контейнер PosterBoard не найден";
     [stack addArrangedSubview:targetLabel];
 
+    UIButton *containerButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [containerButton setTitle:@"Указать путь / UUID PosterBoard" forState:UIControlStateNormal];
+    [containerButton addTarget:self action:@selector(promptManualContainer) forControlEvents:UIControlEventTouchUpInside];
+    [stack addArrangedSubview:containerButton];
+
     UIButton *pickButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [pickButton setTitle:@"Выбрать .tendies" forState:UIControlStateNormal];
     [pickButton addTarget:self action:@selector(pickTendiesFile) forControlEvents:UIControlEventTouchUpInside];
@@ -131,6 +136,36 @@
     self.pathLabel.text = url.lastPathComponent;
     self.applyButton.enabled = YES;
     self.statusLabel.text = @"Пакет проверен";
+}
+
+- (void)promptManualContainer {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Контейнер PosterBoard"
+                                                                  message:@"Введите UUID контейнера или полный путь к нему"
+                                                           preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField * _Nonnull textField) {
+        textField.placeholder = @"UUID или /var/mobile/Containers/Data/Application/...";
+        textField.text = [HDTendiesWallpaperManager sharedManager].posterBoardContainerPath;
+        textField.clearButtonMode = UITextFieldViewModeWhileEditing;
+    }];
+
+    [alert addAction:[UIAlertAction actionWithTitle:@"Сбросить" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action) {
+        [[HDTendiesWallpaperManager sharedManager] clearManualContainerOverride];
+        [self refreshTargetLabel];
+    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Отмена" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Сохранить" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        NSString *value = alert.textFields.firstObject.text ?: @"";
+        [[HDTendiesWallpaperManager sharedManager] setManualContainerPathOrUUID:value];
+        [self refreshTargetLabel];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)refreshTargetLabel {
+    NSString *resolvedDir = [[HDTendiesWallpaperManager sharedManager] resolvePosterBoardStorageDirectory];
+    self.pathLabel.text = resolvedDir
+        ? [NSString stringWithFormat:@"Цель: %@", resolvedDir]
+        : @"Цель: контейнер PosterBoard не найден";
 }
 
 - (void)applySelected {
