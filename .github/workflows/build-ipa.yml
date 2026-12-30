@@ -54,11 +54,20 @@ jobs:
 
       - name: Generate Xcode project
         run: |
-          if [ -f project.yml ]; then
-            xcodegen generate
-          elif [ -f Hotd0gToolbox/project.yml ]; then
-            xcodegen generate --spec Hotd0gToolbox/project.yml
+          if [ -f project.yml ] || [ -f Hotd0gToolbox/project.yml ]; then
+            if ! command -v xcodegen >/dev/null 2>&1; then
+              brew install xcodegen
+            fi
+            if [ -f project.yml ]; then
+              xcodegen generate
+            else
+              xcodegen generate --spec Hotd0gToolbox/project.yml
+            fi
+          else
+            echo "project.yml not found"
+          exit 1
           fi
+
 
 
       - name: Build unsigned IPA
