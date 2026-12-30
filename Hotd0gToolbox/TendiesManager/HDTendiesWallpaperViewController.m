@@ -71,11 +71,15 @@ if (@available(iOS 15.0, *)) {
 
     [self.view addSubview:stack];
     UILayoutGuide *guide = self.view.safeAreaLayoutGuide;
-    [NSLayoutConstraint activateConstraints:@[
-        [stack.topAnchor constraintEqualToAnchor:guide.topAnchor constant:24],
-        [stack.leadingAnchor constraintEqualToAnchor:guide.leadingAnchor constant:20],
-        [stack.trailingAnchor constraintEqualToAnchor:guide.trailingAnchor constant:-20]
-    ]];
+    NSMutableArray<UTType *> *types = [NSMutableArray array];
+    UTType *tendiesType = [UTType typeWithFilenameExtension:@"tendies"];
+    if (tendiesType) {
+        [types addObject:tendiesType];
+    }
+    [types addObject:UTTypeData];
+
+UIDocumentPickerViewController *picker =
+    [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types];
 }
 
 - (void)pickTendiesFile {
