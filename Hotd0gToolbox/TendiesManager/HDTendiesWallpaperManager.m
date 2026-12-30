@@ -39,10 +39,6 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
 + (id)sharedService;
 @end
 
-@interface Hotd0gExploitShim : NSObject
-+ (NSDictionary *)grantAccessForPath:(NSString *)path route:(NSInteger)route;
-@end
-
 
 @implementation HDTendiesWallpaperManager
 
