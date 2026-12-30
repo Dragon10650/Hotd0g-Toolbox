@@ -21,6 +21,9 @@ typedef void (^HDTendiesApplyCompletion)(BOOL success, NSString * _Nullable erro
 
 + (instancetype)sharedManager;
 
+- (void)setManualContainerPathOrUUID:(NSString *)pathOrUUID;
+- (void)clearManualContainerOverride;
+- (nullable NSString *)discoverPosterBoardContainerPath;
 - (nullable NSString *)resolvePosterBoardStorageDirectory;
 
 - (BOOL)validateTendiesPackageAtURL:(NSURL *)fileURL
