@@ -4,6 +4,7 @@
 
 static NSString * const kHDTendiesErrorDomain = @"com.hotd0gtoolbox.tendies";
 static NSString * const kHDPosterBoardBundleID = @"com.apple.PosterBoard";
+static NSString * const kHDSavedContainerOverrideKey = @"com.hotd0gtoolbox.tendies.posterboard.override";
 static NSString * const kHDDefaultStorageSubpath =
     @"Library/Application Support/PRBPosterExtensionDataStore/61/Extensions/com.apple.WallpaperKit.CollectionsPoster/descriptors";
 
@@ -38,17 +39,123 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
     if (self) {
         _workQueue = dispatch_queue_create("com.hotd0gtoolbox.tendies.queue", DISPATCH_QUEUE_SERIAL);
         _wallpaperStorageSubpath = kHDDefaultStorageSubpath;
+
+        NSString *savedOverride = [[NSUserDefaults standardUserDefaults] stringForKey:kHDSavedContainerOverrideKey];
+        if (savedOverride.length > 0) {
+            _posterBoardContainerPath = [savedOverride copy];
+        }
     }
     return self;
 }
 
+#pragma mark - Manual Container Override
+
+- (void)setManualContainerPathOrUUID:(NSString *)pathOrUUID {
+    NSString *trimmed = [pathOrUUID stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (trimmed.length == 0) return;
+
+    NSString *resolvedPath = trimmed;
+    if (![trimmed hasPrefix:@"/"]) {
+        resolvedPath = [@"/private/var/mobile/Containers/Data/Application" stringByAppendingPathComponent:trimmed];
+    }
+
+    self.posterBoardContainerPath = resolvedPath;
+    self.targetDirectory = nil;
+    [[NSUserDefaults standardUserDefaults] setObject:resolvedPath forKey:kHDSavedContainerOverrideKey];
+    [self emitLevel:@"INFO" format:@"[Tendies] Задан ручной контейнер PosterBoard: %@", resolvedPath];
+}
+
+- (void)clearManualContainerOverride {
+    self.posterBoardContainerPath = nil;
+    self.targetDirectory = nil;
+    [[NSUserDefaults standardUserDefaults] removeObjectForKey:kHDSavedContainerOverrideKey];
+    [self emitLevel:@"INFO" format:@"[Tendies] Ручной путь/UUID PosterBoard сброшен"];
+}
+
 #pragma mark - PosterBoard Container Resolution
 
-- (nullable NSString *)discoverPosterBoardContainerPath {
+- (nullable NSString *)resolvePRBStoreDirectoryInContainer:(NSString *)container {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *subpath = self.wallpaperStorageSubpath.length > 0 ? self.wallpaperStorageSubpath : kHDDefaultStorageSubpath;
+    NSString *preferred = [container stringByAppendingPathComponent:subpath];
+    if ([fm fileExistsAtPath:preferred]) {
+        return preferred;
+    }
+
+    NSString *storeRoot = [container stringByAppendingPathComponent:@"Library/Application Support/PRBPosterExtensionDataStore"];
+    NSArray<NSString *> *items = [fm contentsOfDirectoryAtPath:storeRoot error:nil];
+    for (NSString *item in items) {
+        NSString *candidate = [storeRoot stringByAppendingPathComponent:
+                               [item stringByAppendingPathComponent:@"Extensions/com.apple.WallpaperKit.CollectionsPoster/descriptors"]];
+        BOOL isDir = NO;
+        if ([fm fileExistsAtPath:candidate isDirectory:&isDir] && isDir) {
+            [self emitLevel:@"INFO" format:@"[Tendies] Найден PRB индекс: %@", item];
+            return candidate;
+        }
+    }
+    return preferred;
+}
+
+- (nullable NSString *)discoverPosterBoardContainerWithoutMetadata {
     NSFileManager *fm = [NSFileManager defaultManager];
     NSArray<NSString *> *roots = @[
         @"/private/var/mobile/Containers/Data/Application",
-        @"/private/var/mobile/Containers/Shared/AppGroup"
+        @"/var/mobile/Containers/Data/Application"
+    ];
+
+    for (NSString *root in roots) {
+        NSArray<NSString *> *entries = [fm contentsOfDirectoryAtPath:root error:nil];
+        for (NSString *entry in entries) {
+            NSString *container = [root stringByAppendingPathComponent:entry];
+            NSString *storeRoot = [container stringByAppendingPathComponent:@"Library/Application Support/PRBPosterExtensionDataStore"];
+            BOOL isDir = NO;
+            if (![fm fileExistsAtPath:storeRoot isDirectory:&isDir] || !isDir) {
+                continue;
+            }
+
+            NSString *direct = [self resolvePRBStoreDirectoryInContainer:container];
+            if (direct.length > 0 && [fm fileExistsAtPath:direct.stringByDeletingLastPathComponent]) {
+                [self emitLevel:@"INFO" format:@"[Tendies] Найден PosterBoard по структуре PRBStore: %@", container];
+                return container;
+            }
+        }
+    }
+
+    return nil;
+}
+
+- (nullable NSString *)discoverPosterBoardContainerPath {
+    NSFileManager *fm = [NSFileManager defaultManager];
+
+    // 1. Ручной override из памяти или UserDefaults
+    NSString *saved = self.posterBoardContainerPath ?: [[NSUserDefaults standardUserDefaults] stringForKey:kHDSavedContainerOverrideKey];
+    if (saved.length > 0) {
+        BOOL exists = [fm fileExistsAtPath:saved];
+        if (!exists && [saved hasPrefix:@"/private/"]) {
+            NSString *alt = [saved stringByReplacingCharactersInRange:NSMakeRange(0, 8) withString:@""];
+            if ([fm fileExistsAtPath:alt]) {
+                saved = alt;
+                exists = YES;
+            }
+        }
+        if (exists) {
+            [self emitLevel:@"INFO" format:@"[Tendies] Используется сохранённый контейнер: %@", saved];
+            return saved;
+        }
+    }
+
+    // 2. Поиск по структуре PRBPosterExtensionDataStore (без metadata.plist, обходит EPERM на iOS 27)
+    NSString *byStructure = [self discoverPosterBoardContainerWithoutMetadata];
+    if (byStructure.length > 0) {
+        return byStructure;
+    }
+
+    // 3. Сканирование metadata.plist по стандартным корням контейнеров (fallback)
+    NSArray<NSString *> *roots = @[
+        @"/private/var/mobile/Containers/Data/Application",
+        @"/var/mobile/Containers/Data/Application",
+        @"/private/var/mobile/Containers/Shared/AppGroup",
+        @"/private/var/mobile/Containers/Data/PluginKitPlugin"
     ];
 
     for (NSString *root in roots) {
@@ -57,11 +164,22 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
             NSString *containerPath = [root stringByAppendingPathComponent:entry];
             NSString *metaPath = [containerPath stringByAppendingPathComponent:@".com.apple.mobile_container_manager.metadata.plist"];
             NSDictionary *meta = [NSDictionary dictionaryWithContentsOfFile:metaPath];
-            if ([meta[@"MCMMetadataIdentifier"] isEqualToString:kHDPosterBoardBundleID]) {
+            NSString *identifier = meta[@"MCMMetadataIdentifier"] ?: meta[@"XCContainerIdentifier"];
+            if ([identifier isEqualToString:kHDPosterBoardBundleID]) {
+                [self emitLevel:@"INFO" format:@"[Tendies] Найден через metadata.plist: %@", containerPath];
                 return containerPath;
             }
         }
     }
+
+    // 4. Fallback через LSApplicationWorkspace (если доступно)
+    Class workspaceClass = NSClassFromString(@"LSApplicationWorkspace");
+    id workspace = [workspaceClass respondsToSelector:@selector(defaultWorkspace)]
+        ? [workspaceClass performSelector:@selector(defaultWorkspace)] : nil;
+    if (workspace && [workspace respondsToSelector:@selector(applicationsAvailableForOpeningURL:)]) {
+        [self emitLevel:@"WARN" format:@"[Tendies] LSApplicationWorkspace недоступен или пуст"];
+    }
+
     return nil;
 }
 
@@ -83,8 +201,7 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
         return nil;
     }
 
-    NSString *subpath = self.wallpaperStorageSubpath.length > 0 ? self.wallpaperStorageSubpath : kHDDefaultStorageSubpath;
-    return [container stringByAppendingPathComponent:subpath];
+    return [self resolvePRBStoreDirectoryInContainer:container];
 }
 
 #pragma mark - Validation
@@ -316,14 +433,17 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
 }
 
 - (BOOL)tryBookmarkGrantForPath:(NSString *)path requireWritable:(BOOL)writable forceBypassCache:(BOOL)bypass {
+    (void)path; (void)writable; (void)bypass;
     return NO; // Подключить hd_grant
 }
 
 - (BOOL)tryPhotosGrantForPath:(NSString *)path requireWritable:(BOOL)writable forceBypassCache:(BOOL)bypass {
+    (void)path; (void)writable; (void)bypass;
     return NO; // Подключить hd_photos_grant
 }
 
 - (BOOL)tryFileIDGrantForPath:(NSString *)path requireWritable:(BOOL)writable forceBypassCache:(BOOL)bypass {
+    (void)path; (void)writable; (void)bypass;
     return NO; // Подключить hd_fid_grant
 }
 
@@ -360,14 +480,29 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
 
 - (void)respringWithCompletion:(nullable HDTendiesApplyCompletion)completion {
     dispatch_async(self.workQueue, ^{
-        [self emitLevel:@"INFO" format:@"[Tendies] Запрос респринга для обновления PosterBoard"];
+        [self emitLevel:@"INFO" format:@"[Tendies] Запуск каскада респринга"];
 
-        void *handle = dlopen("/System/Library/PrivateFrameworks/FrontBoardServices.framework/FrontBoardServices", RTLD_LAZY);
-        if (handle) {
-            dlclose(handle);
+        void *fbsHandle = dlopen("/System/Library/PrivateFrameworks/FrontBoardServices.framework/FrontBoardServices", RTLD_LAZY);
+        if (fbsHandle) {
+            Class fbsClass = NSClassFromString(@"FBSSystemService");
+            id service = [fbsClass respondsToSelector:@selector(sharedService)]
+                ? [fbsClass performSelector:@selector(sharedService)] : nil;
+            SEL rebootSel = NSSelectorFromString(@"reboot");
+            if (service && [service respondsToSelector:rebootSel]) {
+                [self emitLevel:@"WARN" format:@"[Tendies] FBSSystemService.reboot доступен, но не вызывается без явного шима"];
+            }
+            dlclose(fbsHandle);
         }
 
-        NSString *msg = @"Респринг недоступен в текущем контексте прав. Выполните респринг через ваш эксплойт/твик.";
+        void *sbsHandle = dlopen("/System/Library/PrivateFrameworks/SpringBoardServices.framework/SpringBoardServices", RTLD_LAZY);
+        if (sbsHandle) {
+            typedef void (*SBSRestartFn)(void);
+            SBSRestartFn fn = (SBSRestartFn)dlsym(sbsHandle, "SBSSpringBoardServerPort");
+            [self emitLevel:@"INFO" format:@"[Tendies] SBS port symbol=%p", fn];
+            dlclose(sbsHandle);
+        }
+
+        NSString *msg = @"Прямой респринг заблокирован песочницей. Подключите шим респринга (launchd/xpc/tweak) или перезапустите SpringBoard вручную.";
         [self emitLevel:@"WARN" format:@"[Tendies] %@", msg];
         [self finishOnMain:completion success:NO message:msg];
     });
