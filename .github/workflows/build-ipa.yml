@@ -52,6 +52,15 @@ jobs:
           restore-keys: |
             dd-${{ runner.os }}-
 
+      - name: Generate Xcode project
+        run: |
+          if [ -f project.yml ]; then
+            xcodegen generate
+          elif [ -f Hotd0gToolbox/project.yml ]; then
+            xcodegen generate --spec Hotd0gToolbox/project.yml
+          fi
+
+
       - name: Build unsigned IPA
         env:
           BUILD_CHANNEL: ${{ inputs.channel }}
