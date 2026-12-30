@@ -346,16 +346,38 @@ final class CompatibilityDetailViewController: UIViewController, UITextFieldDele
 }
 
 final class TendiesManagerViewController: UIViewController {
+    private static var didAttachLogHandler = false
+
     override func viewDidLoad() {
         super.viewDidLoad()
         title = "Tendies Manager"
-        let body = """
-        Модуль работы с пакетами .tendies для PosterBoard.
+        view.backgroundColor = .systemGroupedBackground
 
-        • Импорт и проверка целостности (SHA-256) выполняются в локальном хранилище приложения.
-        • Прямая запись в системные каталоги PosterBoard и принудительная активация без системных привилегий могут быть недоступны на текущей версии iOS.
-        """
-        attachSingleTextView(makeStyledTextView(text: body), to: view)
+        attachLogHandlerIfNeeded()
+
+        let wallpaperVC = HDTendiesWallpaperViewController()
+        addChild(wallpaperVC)
+        wallpaperVC.view.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(wallpaperVC.view)
+
+        NSLayoutConstraint.activate([
+            wallpaperVC.view.topAnchor.constraint(equalTo: view.topAnchor),
+            wallpaperVC.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            wallpaperVC.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            wallpaperVC.view.trailingAnchor.constraint(equalTo: view.trailingAnchor)
+        ])
+        wallpaperVC.didMove(toParent: self)
+    }
+
+    private func attachLogHandlerIfNeeded() {
+        guard !Self.didAttachLogHandler else { return }
+        Self.didAttachLogHandler = true
+
+        HDTendiesWallpaperManager.shared().logHandler = { level, message in
+            let line = "[Tendies][\(level)] \(message)"
+            NSLog("%@", line)
+            Hotd0gLogStore.shared.append(line)
+        }
     }
 }
 
