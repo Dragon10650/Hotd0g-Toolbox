@@ -83,8 +83,15 @@ UIDocumentPickerViewController *picker =
 }
 
 - (void)pickTendiesFile {
-    NSArray<UTType *> *types = @[[UTType filenameExtension:@"tendies"], UTTypeData];
-    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types];
+    NSMutableArray<UTType *> *types = [NSMutableArray array];
+    UTType *tendiesType = [UTType typeWithFilenameExtension:@"tendies"];
+    if (tendiesType) {
+        [types addObject:tendiesType];
+    }
+    [types addObject:UTTypeData];
+
+    UIDocumentPickerViewController *picker =
+        [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types];
     picker.delegate = self;
     [self presentViewController:picker animated:YES completion:nil];
 }
