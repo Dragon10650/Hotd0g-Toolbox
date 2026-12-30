@@ -4,82 +4,102 @@
 
 @interface HDTendiesWallpaperViewController () <UIDocumentPickerDelegate>
 @property (nonatomic, strong, nullable) NSURL *selectedURL;
-@property (nonatomic, strong) UISwitch *backupSwitch;
-@property (nonatomic, strong) UISwitch *bypassCacheSwitch;
+@property (nonatomic, strong) UILabel *pathLabel;
 @property (nonatomic, strong) UILabel *statusLabel;
+@property (nonatomic, strong) UISwitch *backupSwitch;
+@property (nonatomic, strong) UISwitch *bypassSwitch;
 @property (nonatomic, strong) UIButton *applyButton;
 @property (nonatomic, strong) UIButton *restoreButton;
+@property (nonatomic, strong) UIButton *respringButton;
 @end
 
 @implementation HDTendiesWallpaperViewController
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"Tendies Обои";
     self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
-    [self setupUI];
-}
 
-- (void)setupUI {
+    UILayoutGuide *guide = self.view.safeAreaLayoutGuide;
+    UIStackView *stack = [UIStackView new];
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.spacing = 12;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:stack];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.topAnchor constraintEqualToAnchor:guide.topAnchor constant:16],
+        [stack.leadingAnchor constraintEqualToAnchor:guide.leadingAnchor constant:16],
+        [stack.trailingAnchor constraintEqualToAnchor:guide.trailingAnchor constant:-16]
+    ]];
+
+    NSString *resolvedDir = [[HDTendiesWallpaperManager sharedManager] resolvePosterBoardStorageDirectory];
+    UILabel *targetLabel = [UILabel new];
+    targetLabel.numberOfLines = 0;
+    targetLabel.font = [UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightRegular];
+    targetLabel.text = resolvedDir
+        ? [NSString stringWithFormat:@"Цель: %@", resolvedDir]
+        : @"Цель: контейнер PosterBoard не найден";
+    [stack addArrangedSubview:targetLabel];
+
     UIButton *pickButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [pickButton setTitle:@"Выбрать .tendies" forState:UIControlStateNormal];
     [pickButton addTarget:self action:@selector(pickTendiesFile) forControlEvents:UIControlEventTouchUpInside];
+    [stack addArrangedSubview:pickButton];
+
+    self.pathLabel = [UILabel new];
+    self.pathLabel.numberOfLines = 0;
+    self.pathLabel.font = [UIFont systemFontOfSize:13];
+    self.pathLabel.text = @"Файл не выбран";
+    [stack addArrangedSubview:self.pathLabel];
 
     self.backupSwitch = [UISwitch new];
     self.backupSwitch.on = YES;
-    UILabel *backupLabel = [UILabel new];
-    backupLabel.text = @"Бэкап в Documents";
+    [stack addArrangedSubview:[self rowWithTitle:@"Сохранять бэкап в Documents" toggle:self.backupSwitch]];
 
-    self.bypassCacheSwitch = [UISwitch new];
-    UILabel *bypassLabel = [UILabel new];
-    bypassLabel.text = @"forceBypassCache";
+    self.bypassSwitch = [UISwitch new];
+    self.bypassSwitch.on = NO;
+    [stack addArrangedSubview:[self rowWithTitle:@"Force bypass cache (W:1)" toggle:self.bypassSwitch]];
 
-self.applyButton = [UIButton buttonWithType:UIButtonTypeSystem];
-[self.applyButton setTitle:@"Применить .tendies" forState:UIControlStateNormal];
-if (@available(iOS 15.0, *)) {
-    UIButtonConfiguration *config = [UIButtonConfiguration filledButtonConfiguration];
-    config.title = @"Применить .tendies";
-    self.applyButton.configuration = config;
-    } else {
-        self.applyButton.backgroundColor = UIColor.systemBlueColor;
-        [self.applyButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-    }
+    self.applyButton = [UIButton buttonWithType:UIButtonTypeSystem];
     self.applyButton.enabled = NO;
+    if (@available(iOS 15.0, *)) {
+        UIButtonConfiguration *config = [UIButtonConfiguration filledButtonConfiguration];
+        config.title = @"Применить в PosterBoard";
+        self.applyButton.configuration = config;
+    } else {
+        [self.applyButton setTitle:@"Применить в PosterBoard" forState:UIControlStateNormal];
+    }
     [self.applyButton addTarget:self action:@selector(applySelected) forControlEvents:UIControlEventTouchUpInside];
-    
+    [stack addArrangedSubview:self.applyButton];
+
     self.restoreButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [self.restoreButton setTitle:@"Откатить последний бэкап" forState:UIControlStateNormal];
     [self.restoreButton addTarget:self action:@selector(restoreLatestBackup) forControlEvents:UIControlEventTouchUpInside];
+    [stack addArrangedSubview:self.restoreButton];
+
+    self.respringButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [self.respringButton setTitle:@"Респринг (обновить PosterBoard)" forState:UIControlStateNormal];
+    [self.respringButton addTarget:self action:@selector(triggerRespring) forControlEvents:UIControlEventTouchUpInside];
+    [stack addArrangedSubview:self.respringButton];
 
     self.statusLabel = [UILabel new];
     self.statusLabel.numberOfLines = 0;
-    self.statusLabel.font = [UIFont monospacedSystemFontOfSize:13 weight:UIFontWeightRegular];
-    self.statusLabel.text = @"Файл не выбран.";
+    self.statusLabel.font = [UIFont systemFontOfSize:13];
+    self.statusLabel.textColor = UIColor.secondaryLabelColor;
+    self.statusLabel.text = @"Готово";
+    [stack addArrangedSubview:self.statusLabel];
+}
 
-    UIStackView *backupRow = [[UIStackView alloc] initWithArrangedSubviews:@[backupLabel, self.backupSwitch]];
-    backupRow.distribution = UIStackViewDistributionEqualSpacing;
-
-    UIStackView *bypassRow = [[UIStackView alloc] initWithArrangedSubviews:@[bypassLabel, self.bypassCacheSwitch]];
-    bypassRow.distribution = UIStackViewDistributionEqualSpacing;
-
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[
-        pickButton, backupRow, bypassRow, self.applyButton, self.restoreButton, self.statusLabel
-    ]];
-    stack.axis = UILayoutConstraintAxisVertical;
-    stack.spacing = 16;
-    stack.translatesAutoresizingMaskIntoConstraints = NO;
-
-    [self.view addSubview:stack];
-    UILayoutGuide *guide = self.view.safeAreaLayoutGuide;
-    NSMutableArray<UTType *> *types = [NSMutableArray array];
-    UTType *tendiesType = [UTType typeWithFilenameExtension:@"tendies"];
-    if (tendiesType) {
-        [types addObject:tendiesType];
-    }
-    [types addObject:UTTypeData];
-
-UIDocumentPickerViewController *picker =
-    [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types];
+- (UIView *)rowWithTitle:(NSString *)title toggle:(UISwitch *)toggle {
+    UIStackView *row = [UIStackView new];
+    row.axis = UILayoutConstraintAxisHorizontal;
+    row.alignment = UIStackViewAlignmentCenter;
+    UILabel *label = [UILabel new];
+    label.text = title;
+    label.numberOfLines = 0;
+    [row addArrangedSubview:label];
+    [row addArrangedSubview:toggle];
+    return row;
 }
 
 - (void)pickTendiesFile {
@@ -102,49 +122,61 @@ UIDocumentPickerViewController *picker =
 
     NSError *error = nil;
     if (![[HDTendiesWallpaperManager sharedManager] validateTendiesPackageAtURL:url error:&error]) {
-        self.statusLabel.text = [NSString stringWithFormat:@"Ошибка: %@", error.localizedDescription];
         self.applyButton.enabled = NO;
+        self.statusLabel.text = error.localizedDescription ?: @"Некорректный пакет .tendies";
         return;
     }
 
     self.selectedURL = url;
+    self.pathLabel.text = url.lastPathComponent;
     self.applyButton.enabled = YES;
-    self.statusLabel.text = [NSString stringWithFormat:@"Выбран: %@", url.lastPathComponent];
+    self.statusLabel.text = @"Пакет проверен";
 }
 
 - (void)applySelected {
     if (!self.selectedURL) return;
     self.applyButton.enabled = NO;
+    self.statusLabel.text = @"Запись в PosterBoard...";
 
-    BOOL needScope = [self.selectedURL startAccessingSecurityScopedResource];
     [[HDTendiesWallpaperManager sharedManager] applyTendiesPackageAtURL:self.selectedURL
-                                                        createBackup:self.backupSwitch.on
-                                                    forceBypassCache:self.bypassCacheSwitch.on
-                                                          completion:^(BOOL success, NSString * _Nullable errorMessage) {
-        if (needScope) {
-            [self.selectedURL stopAccessingSecurityScopedResource];
-        }
+                                                         createBackup:self.backupSwitch.isOn
+                                                     forceBypassCache:self.bypassSwitch.isOn
+                                                           completion:^(BOOL success, NSString * _Nullable errorMessage) {
         self.applyButton.enabled = YES;
-        self.statusLabel.text = success ? @"Применено успешно." : [NSString stringWithFormat:@"Сбой: %@", errorMessage];
+        self.statusLabel.text = success ? @"Записано. Выполните респринг." : (errorMessage ?: @"Ошибка применения");
     }];
 }
 
 - (void)restoreLatestBackup {
-    HDTendiesBackupEntry *latest = [[HDTendiesWallpaperManager sharedManager] availableBackups].firstObject;
+    NSArray<HDTendiesBackupEntry *> *backups = [[HDTendiesWallpaperManager sharedManager] availableBackups];
+    HDTendiesBackupEntry *latest = backups.firstObject;
     if (!latest) {
-        self.statusLabel.text = @"Бэкапы в Documents не найдены.";
+        self.statusLabel.text = @"Бэкапы не найдены";
         return;
     }
 
-    self.restoreButton.enabled = NO;
+    self.statusLabel.text = @"Откат бэкапа...";
     [[HDTendiesWallpaperManager sharedManager] restoreBackupEntry:latest
-                                                forceBypassCache:self.bypassCacheSwitch.on
+                                                forceBypassCache:self.bypassSwitch.isOn
                                                       completion:^(BOOL success, NSString * _Nullable errorMessage) {
-        self.restoreButton.enabled = YES;
-        self.statusLabel.text = success
-            ? [NSString stringWithFormat:@"Восстановлено: %@", latest.originalPath.lastPathComponent]
-            : [NSString stringWithFormat:@"Ошибка отката: %@", errorMessage];
+        self.statusLabel.text = success ? @"Бэкап восстановлен." : (errorMessage ?: @"Ошибка отката");
     }];
+}
+
+- (void)triggerRespring {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Респринг"
+                                                                  message:@"Перезапустить оболочку для применения обоев?"
+                                                           preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Отмена" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Респринг" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action) {
+        self.statusLabel.text = @"Выполняется респринг...";
+        [[HDTendiesWallpaperManager sharedManager] respringWithCompletion:^(BOOL success, NSString * _Nullable errorMessage) {
+            if (!success) {
+                self.statusLabel.text = errorMessage ?: @"Респринг не выполнен.";
+            }
+        }];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 
 @end
