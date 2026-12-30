@@ -34,11 +34,19 @@
     UILabel *bypassLabel = [UILabel new];
     bypassLabel.text = @"forceBypassCache";
 
-    self.applyButton = [UIButton buttonWithType:UIButtonTypeFilled];
-    [self.applyButton setTitle:@"Применить .tendies" forState:UIControlStateNormal];
+self.applyButton = [UIButton buttonWithType:UIButtonTypeSystem];
+[self.applyButton setTitle:@"Применить .tendies" forState:UIControlStateNormal];
+if (@available(iOS 15.0, *)) {
+    UIButtonConfiguration *config = [UIButtonConfiguration filledButtonConfiguration];
+    config.title = @"Применить .tendies";
+    self.applyButton.configuration = config;
+    } else {
+        self.applyButton.backgroundColor = UIColor.systemBlueColor;
+        [self.applyButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    }
     self.applyButton.enabled = NO;
     [self.applyButton addTarget:self action:@selector(applySelected) forControlEvents:UIControlEventTouchUpInside];
-
+    
     self.restoreButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [self.restoreButton setTitle:@"Откатить последний бэкап" forState:UIControlStateNormal];
     [self.restoreButton addTarget:self action:@selector(restoreLatestBackup) forControlEvents:UIControlEventTouchUpInside];
