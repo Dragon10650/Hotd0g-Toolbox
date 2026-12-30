@@ -3,50 +3,78 @@ name: Build Hotd0gToolbox IPA
 on:
   workflow_dispatch:
     inputs:
-      tag_pre_release:
-        description: "Создать pre-release тег nightly-YYYY-MM-DD"
-        required: false
-        default: "false"
+      channel:
+        description: 'Канал сборки (nightly / alpha / release)'
+        required: true
+        default: 'nightly'
         type: choice
         options:
-          - "false"
-          - "true"
+          - nightly
+          - alpha
+          - release
+      clean_build:
+        description: 'Очистить DerivedData перед сборкой'
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: ipa-macos-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  build:
-    runs-on: macos-15
+  lint-syntax:
+    runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Install XcodeGen
-        run: brew install xcodegen
-
-      - name: Generate Xcode Project
-        run: xcodegen generate
-
-      - name: Build xcarchive
+      - uses: actions/checkout@v4
+      - name: Check banned imports and basic patterns
         run: |
+          if grep -rn '#import ".*\.m"' Hotd0gToolbox/; then
+            echo "Found .m import"
+            exit 1
+          fi
+
+  build-ipa:
+    needs: lint-syntax
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+
+      - name: Cache DerivedData
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Developer/Xcode/DerivedData
+          key: dd-${{ runner.os }}-${{ github.sha }}
+          restore-keys: |
+            dd-${{ runner.os }}-
+
+      - name: Build unsigned IPA
+        env:
+          BUILD_CHANNEL: ${{ inputs.channel }}
+          CLEAN_BUILD: ${{ inputs.clean_build }}
+        run: |
+          if [ "$CLEAN_BUILD" = "true" ]; then
+            rm -rf ~/Library/Developer/Xcode/DerivedData
+          fi
           xcodebuild archive \
             -project Hotd0gToolbox.xcodeproj \
             -scheme Hotd0gToolbox \
             -sdk iphoneos \
             -configuration Release \
-            -archivePath "$RUNNER_TEMP/Hotd0gToolbox.xcarchive" \
-            ARCHS=arm64 \
-            ONLY_ACTIVE_ARCH=NO \
+            -archivePath build/Hotd0gToolbox.xcarchive \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY=""
+          mkdir -p build/ipa/Payload
+          cp -R build/Hotd0gToolbox.xcarchive/Products/Applications/*.app build/ipa/Payload/
+          (cd build/ipa && zip -qry ../Hotd0gToolbox-${BUILD_CHANNEL}.ipa Payload)
 
-      - name: Package Unsigned IPA
-        run: |
-          mkdir -p "$RUNNER_TEMP/ipa_out/Payload"
-          cp -R "$RUNNER_TEMP/Hotd0gToolbox.xcarchive/Products/Applications/Hotd0gToolbox.app" "$RUNNER_TEMP/ipa_out/Payload/"
-          (cd "$RUNNER_TEMP/ipa_out" && zip -r "$GITHUB_WORKSPACE/Hotd0gToolbox-unsigned.ipa" Payload)
-
-      - name: Upload IPA Artifact
+      - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Hotd0gToolbox-ipa
-          path: Hotd0gToolbox-unsigned.ipa
+          name: Hotd0gToolbox-${{ inputs.channel }}-ipa
+          path: build/Hotd0gToolbox-*.ipa
