@@ -39,7 +39,7 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
 + (id)sharedService;
 @end
 
-@interface HDGrantBridgeProtocol : NSObject
+@interface Hotd0gExploitShim : NSObject
 + (NSDictionary *)grantAccessForPath:(NSString *)path route:(NSInteger)route;
 @end
 
@@ -478,10 +478,9 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
         [self emitLevel:@"ERROR" format:@"[Tendies][Grant] %@ недоступен (нет селектора на Hotd0gExploitShim)", name];
         return NO;
     }
+    
+    NSDictionary *res = [(id)shimClass grantAccessForPath:path route:route];
 
-    NSDictionary * (*msgSend)(id, SEL, NSString *, Hotd0gGrantRoute) =
-        (NSDictionary * (*)(id, SEL, NSString *, Hotd0gGrantRoute))objc_msgSend;
-    NSDictionary *res = msgSend(shimClass, sel, path, route);
 
     BOOL ok = [res[@"ok"] respondsToSelector:@selector(boolValue)] ? [res[@"ok"] boolValue] : NO;
     if (!ok) {
