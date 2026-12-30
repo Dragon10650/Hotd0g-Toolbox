@@ -15,9 +15,13 @@ typedef void (^HDTendiesApplyCompletion)(BOOL success, NSString * _Nullable erro
 @interface HDTendiesWallpaperManager : NSObject
 
 @property (nonatomic, copy, nullable) HDTendiesLogHandler logHandler;
-@property (nonatomic, copy) NSString *targetDirectory;
+@property (nonatomic, copy, nullable) NSString *posterBoardContainerPath;
+@property (nonatomic, copy) NSString *wallpaperStorageSubpath;
+@property (nonatomic, copy, nullable) NSString *targetDirectory;
 
 + (instancetype)sharedManager;
+
+- (nullable NSString *)resolvePosterBoardStorageDirectory;
 
 - (BOOL)validateTendiesPackageAtURL:(NSURL *)fileURL
                               error:(NSError * _Nullable * _Nullable)error;
@@ -32,6 +36,8 @@ typedef void (^HDTendiesApplyCompletion)(BOOL success, NSString * _Nullable erro
 - (void)restoreBackupEntry:(HDTendiesBackupEntry *)entry
           forceBypassCache:(BOOL)forceBypassCache
                 completion:(HDTendiesApplyCompletion)completion;
+
+- (void)respringWithCompletion:(nullable HDTendiesApplyCompletion)completion;
 
 @end
 
