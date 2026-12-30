@@ -30,6 +30,20 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
 @property (nonatomic, strong) dispatch_queue_t workQueue;
 @end
 
+@interface HDLSWorkspaceStub : NSObject
++ (id)defaultWorkspace;
+- (NSArray *)applicationsAvailableForOpeningURL:(NSURL *)url;
+@end
+
+@interface HDFBSServiceStub : NSObject
++ (id)sharedService;
+@end
+
+@interface HDGrantBridgeProtocol : NSObject
++ (NSDictionary *)grantAccessForPath:(NSString *)path route:(NSInteger)route;
+@end
+
+
 @implementation HDTendiesWallpaperManager
 
 + (instancetype)sharedManager {
@@ -455,17 +469,27 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
     return NO;
 }
 
-
 - (BOOL)runGrantRoute:(Hotd0gGrantRoute)route path:(NSString *)path name:(NSString *)name {
     if (path.length == 0) return NO;
 
-    NSDictionary *res = [Hotd0gGrantManager grantAccessForPath:path route:route];
-    BOOL ok = [res[@"ok"] boolValue];
+    Class shimClass = NSClassFromString(@"Hotd0gExploitShim") ?: [Hotd0gExploitShim class];
+    SEL sel = @selector(grantAccessForPath:route:);
+    if (![shimClass respondsToSelector:sel]) {
+        [self emitLevel:@"ERROR" format:@"[Tendies][Grant] %@ недоступен (нет селектора на Hotd0gExploitShim)", name];
+        return NO;
+    }
+
+    NSDictionary * (*msgSend)(id, SEL, NSString *, Hotd0gGrantRoute) =
+        (NSDictionary * (*)(id, SEL, NSString *, Hotd0gGrantRoute))objc_msgSend;
+    NSDictionary *res = msgSend(shimClass, sel, path, route);
+
+    BOOL ok = [res[@"ok"] respondsToSelector:@selector(boolValue)] ? [res[@"ok"] boolValue] : NO;
     if (!ok) {
-        [self emitLevel:@"WARN" format:@"[Tendies][Grant] %@ не дал доступ к %@: %@",
+        [self emitLevel:@"WARN" format:@"[Tendies][Grant] %@ отказ для %@: %@",
          name, path, res[@"error"] ?: @"unknown"];
         return NO;
     }
+
     [self emitLevel:@"INFO" format:@"[Tendies][Grant] %@ OK для %@", name, path];
     return YES;
 }
