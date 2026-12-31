@@ -41,6 +41,10 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
                            toTargetPath:(NSString *)targetPath
                                   error:(NSError * _Nullable * _Nullable)outError;
 - (BOOL)performRespringWithError:(NSError * _Nullable * _Nullable)outError;
+- (BOOL)replaceTargetDirectory:(NSString *)targetPath
+           withSnapshotDirectory:(NSString *)snapshotPath
+                             error:(NSError * _Nullable * _Nullable)outError;
+
 - (nullable NSString *)resolvePRBStoreDirectoryInContainer:(NSString *)containerPath;
 
 @end
@@ -378,6 +382,36 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
 
 #pragma mark - Apply
 
+- (void)applyTendiesPackageAtURL:(NSURL *)fileURL
+                    createBackup:(BOOL)createBackup
+                forceBypassCache:(BOOL)forceBypassCache
+                      completion:(nullable HDTendiesApplyCompletion)completion {
+    dispatch_queue_t queue = self.workQueue ?: dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
+    dispatch_async(queue, ^{
+        NSError *error = nil;
+        BOOL ok = NO;
+
+        if (createBackup) {
+            NSError *backupError = nil;
+            if (![self createBackupBeforeApplyingWithError:&backupError]) {
+                [self emitLevel:@"WARN" format:@"[Tendies][Backup] Не удалось создать бэкап: %@",
+                 backupError.localizedDescription ?: @"unknown"];
+            }
+        }
+
+        ok = [self applyTendiesPackageAtURL:fileURL
+                          forceBypassCache:forceBypassCache
+                             respringAfter:NO
+                                     error:&error];
+
+        if (completion) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                completion(ok, error);
+            });
+        }
+    });
+}
+
 - (BOOL)applyTendiesPackageAtURL:(NSURL *)packageURL
                 forceBypassCache:(BOOL)forceBypassCache
                  respringAfter:(BOOL)respringAfter
@@ -475,33 +509,91 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
 
 - (void)restoreBackupEntry:(HDTendiesBackupEntry *)entry
           forceBypassCache:(BOOL)forceBypassCache
-                completion:(HDTendiesApplyCompletion)completion {
-    dispatch_async(self.workQueue, ^{
-        if (!entry.originalPath.length || !entry.backupPath.length) {
-            [self finishOnMain:completion success:NO message:@"Некорректная запись бэкапа."];
-            return;
+                completion:(nullable HDTendiesApplyCompletion)completion {
+    dispatch_queue_t queue = self.workQueue ?: dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
+    dispatch_async(queue, ^{
+        NSError *error = nil;
+        BOOL ok = NO;
+
+        NSString *snapshotPath = [entry valueForKey:@"path"];
+        if (![snapshotPath isKindOfClass:[NSString class]] || snapshotPath.length == 0) {
+            snapshotPath = [entry valueForKey:@"snapshotPath"];
         }
 
-        NSString *targetDir = entry.originalPath.stringByDeletingLastPathComponent;
-        if (![self acquireWritableGrantForPath:targetDir forceBypassCache:forceBypassCache]) {
-            NSString *msg = [NSString stringWithFormat:@"Нет W:1 доступа для отката в %@", targetDir];
-            [self emitLevel:@"ERROR" format:@"[Tendies] %@", msg];
-            [self finishOnMain:completion success:NO message:msg];
-            return;
+        NSString *targetPath = self.posterBoardContainerPath;
+        NSFileManager *fm = [NSFileManager defaultManager];
+        BOOL isDir = NO;
+
+        if (![snapshotPath isKindOfClass:[NSString class]] ||
+            ![fm fileExistsAtPath:snapshotPath isDirectory:&isDir] || !isDir) {
+            error = [self errorWithCode:HDTendiesErrorInvalidFile
+                            description:@"Снапшот бэкапа не найден"];
+        } else if (targetPath.length == 0) {
+            error = [self errorWithCode:HDTendiesErrorInvalidFile
+                            description:@"Путь к контейнеру PosterBoard не задан"];
+        } else if (![self acquireWritableGrantForPath:targetPath forceBypassCache:forceBypassCache]) {
+            error = [self errorWithCode:HDTendiesErrorInvalidFile
+                            description:@"Нет доступа на запись в контейнер PosterBoard"];
+        } else {
+            ok = [self replaceTargetDirectory:targetPath
+                        withSnapshotDirectory:snapshotPath
+                                        error:&error];
+            if (ok) {
+                [self emitLevel:@"INFO" format:@"[Tendies][Restore] Восстановлено из %@", snapshotPath];
+            } else {
+                [self emitLevel:@"WARN" format:@"[Tendies][Restore] Ошибка отката: %@",
+                 error.localizedDescription ?: @"unknown"];
+            }
         }
 
-        NSError *writeError = nil;
-        if (![self atomicCopyFromURL:[NSURL fileURLWithPath:entry.backupPath]
-                              toPath:entry.originalPath
-                               error:&writeError]) {
-            [self finishOnMain:completion success:NO message:writeError.localizedDescription];
-            return;
+        if (completion) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                completion(ok, error);
+            });
         }
-
-        [self emitLevel:@"INFO" format:@"[Tendies] Восстановлено: %@", entry.originalPath];
-        [self finishOnMain:completion success:YES message:nil];
     });
 }
+
+- (BOOL)replaceTargetDirectory:(NSString *)targetPath
+           withSnapshotDirectory:(NSString *)snapshotPath
+                             error:(NSError * _Nullable * _Nullable)outError {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *stagingPath = [[NSTemporaryDirectory()
+        stringByAppendingPathComponent:@"tendies_restore"]
+        stringByAppendingPathComponent:[NSUUID UUID].UUIDString];
+
+    NSError *stageError = nil;
+    if (![fm createDirectoryAtPath:stagingPath.stringByDeletingLastPathComponent
+       withIntermediateDirectories:YES
+                        attributes:nil
+                             error:&stageError]) {
+        if (outError) *outError = stageError;
+        return NO;
+    }
+
+    if (![fm copyItemAtPath:snapshotPath toPath:stagingPath error:&stageError]) {
+        [fm removeItemAtPath:stagingPath error:nil];
+        if (outError) *outError = stageError;
+        return NO;
+    }
+
+    NSError *ioError = nil;
+    BOOL targetExists = [fm fileExistsAtPath:targetPath];
+    if (targetExists && ![fm removeItemAtPath:targetPath error:&ioError]) {
+        [fm removeItemAtPath:stagingPath error:nil];
+        if (outError) *outError = ioError;
+        return NO;
+    }
+
+    if (![fm moveItemAtPath:stagingPath toPath:targetPath error:&ioError]) {
+        [fm removeItemAtPath:stagingPath error:nil];
+        if (outError) *outError = ioError;
+        return NO;
+    }
+
+    return YES;
+}
+
 
 - (nullable NSString *)saveBackupToDocumentsForOriginalPath:(NSString *)originalPath
                                                       error:(NSError * _Nullable * _Nullable)error {
@@ -527,6 +619,65 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
     [meta writeToFile:[backupPath stringByAppendingPathExtension:@"meta.plist"] atomically:YES];
     return backupPath;
 }
+
+- (BOOL)createBackupBeforeApplyingWithError:(NSError * _Nullable * _Nullable)outError {
+    NSString *sourcePath = self.posterBoardContainerPath;
+    if (sourcePath.length == 0) {
+        if (outError) {
+            *outError = [self errorWithCode:HDTendiesErrorInvalidFile
+                                description:@"Путь к контейнеру PosterBoard не задан"];
+        }
+        return NO;
+    }
+
+    NSFileManager *fm = [NSFileManager defaultManager];
+    BOOL isDir = NO;
+    if (![fm fileExistsAtPath:sourcePath isDirectory:&isDir] || !isDir) {
+        if (outError) {
+            *outError = [self errorWithCode:HDTendiesErrorInvalidFile
+                                description:@"Каталог PosterBoard для бэкапа не найден"];
+        }
+        return NO;
+    }
+
+    NSString *backupsRoot = [self backupsDirectoryPath];
+    if (backupsRoot.length == 0) {
+        if (outError) {
+            *outError = [self errorWithCode:HDTendiesErrorInvalidFile
+                                description:@"Не задан каталог бэкапов"];
+        }
+        return NO;
+    }
+
+    if (![fm createDirectoryAtPath:backupsRoot withIntermediateDirectories:YES attributes:nil error:outError]) {
+        return NO;
+    }
+
+    NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
+    formatter.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    formatter.dateFormat = @"yyyyMMdd-HHmmss";
+    NSString *stamp = [formatter stringFromDate:[NSDate date]];
+    NSString *backupName = [NSString stringWithFormat:@"tendies-backup-%@-%@.snapshot",
+                            stamp,
+                            [[[NSUUID UUID] UUIDString] substringToIndex:6]];
+    NSString *backupPath = [backupsRoot stringByAppendingPathComponent:backupName];
+
+    NSError *copyError = nil;
+    BOOL copied = [fm copyItemAtPath:sourcePath toPath:backupPath error:&copyError];
+    if (!copied) {
+        [fm removeItemAtPath:backupPath error:nil];
+        [self emitLevel:@"WARN" format:@"[Tendies][Backup] Снапшот не удался (%@ -> %@): %@",
+         sourcePath, backupPath, copyError.localizedDescription ?: @"unknown"];
+        if (outError) {
+            *outError = copyError;
+        }
+        return NO;
+    }
+
+    [self emitLevel:@"INFO" format:@"[Tendies][Backup] Сохранён снапшот: %@", backupPath];
+    return YES;
+}
+
 
 #pragma mark - Grant Cascade (W:1)
 
@@ -634,6 +785,19 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
 }
 
 #pragma mark - Respring
+
+- (void)respringWithCompletion:(nullable HDTendiesApplyCompletion)completion {
+    dispatch_queue_t queue = self.workQueue ?: dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
+    dispatch_async(queue, ^{
+        NSError *error = nil;
+        BOOL ok = [self performRespringWithError:&error];
+        if (completion) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                completion(ok, error);
+            });
+        }
+    });
+}
 
 - (BOOL)triggerRespringViaFrontBoard {
     Class fbsClass = NSClassFromString(@"FBSSystemService");
