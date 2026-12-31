@@ -175,15 +175,49 @@
                                                                   message:@"Перезапустить оболочку для применения обоев?"
                                                            preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"Отмена" style:UIAlertActionStyleCancel handler:nil]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"Респринг" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action) {
-        self.statusLabel.text = @"Выполняется респринг...";
+
+    __weak typeof(self) weakSelf = self;
+    [alert addAction:[UIAlertAction actionWithTitle:@"Респринг"
+                                              style:UIAlertActionStyleDestructive
+                                            handler:^(__unused UIAlertAction *action) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) return;
+
+        strongSelf.statusLabel.text = @"Выполняется респринг...";
+
+        // Отменяемый таймер на случай, если респринг не перезапустил процесс за 5 секунд
+        __block dispatch_block_t resetBlock = dispatch_block_create(0, ^{
+            __strong typeof(weakSelf) timerSelf = weakSelf;
+            if (!timerSelf) return;
+            timerSelf.statusLabel.text = @"Респринг не сработал за 5 сек (проверьте логи).";
+        });
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5.0 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(),
+                       resetBlock);
+
         [[HDTendiesWallpaperManager sharedManager] respringWithCompletion:^(BOOL success, NSString * _Nullable errorMessage) {
-            if (!success) {
-                self.statusLabel.text = errorMessage ?: @"Респринг не выполнен.";
-            }
+            dispatch_async(dispatch_get_main_queue(), ^{
+                __strong typeof(weakSelf) innerSelf = weakSelf;
+                if (!innerSelf) return;
+
+                if (!success) {
+                    // Если пришёл явный отказ — отменяем таймер и сразу показываем ошибку
+                    if (resetBlock) {
+                        dispatch_block_cancel(resetBlock);
+                        resetBlock = nil;
+                    }
+                    innerSelf.statusLabel.text = errorMessage.length > 0 ? errorMessage : @"Респринг не выполнен.";
+                    return;
+                }
+
+                // При success оставляем таймер активным: если через 5 сек процесс жив, статус обновится
+                innerSelf.statusLabel.text = @"Триггер респринга отправлен (ожидание 5 сек)...";
+            });
         }];
     }]];
+
     [self presentViewController:alert animated:YES completion:nil];
 }
+
 
 @end
