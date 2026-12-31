@@ -412,6 +412,75 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
     });
 }
 
+- (BOOL)copyTendiesPayloadFromDirectory:(NSString *)sourceDir
+                           toTargetPath:(NSString *)targetPath
+                                  error:(NSError * _Nullable * _Nullable)outError {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    BOOL isDir = NO;
+    if (sourceDir.length == 0 || ![fm fileExistsAtPath:sourceDir isDirectory:&isDir] || !isDir) {
+        if (outError) {
+            *outError = [self errorWithCode:HDTendiesErrorInvalidFile
+                                description:@"Распакованная директория .tendies не найдена"];
+        }
+        return NO;
+    }
+
+    if (targetPath.length == 0) {
+        if (outError) {
+            *outError = [self errorWithCode:HDTendiesErrorInvalidFile
+                                description:@"Не задан целевой каталог PosterBoard"];
+        }
+        return NO;
+    }
+
+    if (![fm createDirectoryAtPath:targetPath withIntermediateDirectories:YES attributes:nil error:outError]) {
+        return NO;
+    }
+
+    NSArray<NSString *> *items = [fm contentsOfDirectoryAtPath:sourceDir error:outError];
+    if (!items) {
+        return NO;
+    }
+
+    // Пропускаем служебный мусор архива
+    NSPredicate *filter = [NSPredicate predicateWithFormat:@"NOT (SELF IN %@)", @[@".DS_Store", @"__MACOSX"]];
+    NSArray<NSString *> *payloadItems = [items filteredArrayUsingPredicate:filter];
+
+    for (NSString *item in payloadItems) {
+        NSString *srcItem = [sourceDir stringByAppendingPathComponent:item];
+        NSString *dstItem = [targetPath stringByAppendingPathComponent:item];
+
+        // Не следуем по симлинкам при копировании
+        NSDictionary<NSFileAttributeKey, id> *attrs = [fm attributesOfItemAtPath:srcItem error:nil];
+        if ([attrs[NSFileType] isEqualToString:NSFileTypeSymbolicLink]) {
+            [self emitLevel:@"WARN" format:@"[Tendies][Copy] Пропущен symlink: %@", item];
+            continue;
+        }
+
+        NSError *opError = nil;
+        if ([fm fileExistsAtPath:dstItem]) {
+            if (![fm removeItemAtPath:dstItem error:&opError]) {
+                [self emitLevel:@"WARN" format:@"[Tendies][Copy] Не удалось удалить старый %@: %@",
+                 item, opError.localizedDescription ?: @"unknown"];
+                if (outError) *outError = opError;
+                return NO;
+            }
+        }
+
+        if (![fm copyItemAtPath:srcItem toPath:dstItem error:&opError]) {
+            [self emitLevel:@"WARN" format:@"[Tendies][Copy] Ошибка копирования %@: %@",
+             item, opError.localizedDescription ?: @"unknown"];
+            if (outError) *outError = opError;
+            return NO;
+        }
+    }
+
+    [self emitLevel:@"INFO" format:@"[Tendies][Copy] Скопировано элементов: %lu -> %@",
+     (unsigned long)payloadItems.count, targetPath];
+    return YES;
+}
+
+
 - (BOOL)applyTendiesPackageAtURL:(NSURL *)packageURL
                 forceBypassCache:(BOOL)forceBypassCache
                  respringAfter:(BOOL)respringAfter
