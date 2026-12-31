@@ -25,9 +25,6 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
     HDTendiesErrorWriteFail = 1005,
 };
 
-@implementation HDTendiesBackupEntry
-@end
-
 @interface HDTendiesWallpaperManager () {
     dispatch_queue_t _workQueue; 
 }
@@ -385,30 +382,20 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
 #pragma mark - Apply
 
 - (void)applyTendiesPackageAtURL:(NSURL *)fileURL
-                    createBackup:(BOOL)createBackup
                 forceBypassCache:(BOOL)forceBypassCache
                       completion:(HDTendiesApplyCompletion)completion {
+
     dispatch_queue_t queue = self.workQueue ?: dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
     dispatch_async(queue, ^{
         NSError *error = nil;
-        BOOL ok = NO;
-
-        if (createBackup) {
-            NSError *backupError = nil;
-            if (![self createBackupBeforeApplyingWithError:&backupError]) {
-                [self emitLevel:@"WARN" format:@"[Tendies][Backup] Не удалось создать бэкап: %@",
-                 backupError.localizedDescription ?: @"unknown"];
-            }
-        }
-
-        ok = [self applyTendiesPackageAtURL:fileURL
-                          forceBypassCache:forceBypassCache
-                             respringAfter:NO
-                                     error:&error];
+        BOOL ok = [self applyTendiesPackageAtURL:fileURL
+                               forceBypassCache:forceBypassCache
+                                  respringAfter:NO
+                                          error:&error];
 
         if (completion) {
             dispatch_async(dispatch_get_main_queue(), ^{
-                completion(ok, error.localizedDescription);
+                completion(ok, error);
             });
         }
     });
@@ -561,87 +548,6 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
 
 #pragma mark - Backups & Restore
 
-- (NSString *)backupsDirectoryPath {
-    NSString *docsDir = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
-    return [docsDir stringByAppendingPathComponent:@"Backups/Tendies"];
-}
-
-- (NSArray<HDTendiesBackupEntry *> *)availableBackups {
-    NSFileManager *fm = [NSFileManager defaultManager];
-    NSString *dir = [self backupsDirectoryPath];
-    NSArray<NSString *> *items = [fm contentsOfDirectoryAtPath:dir error:nil];
-    if (!items.count) return @[];
-
-    NSMutableArray<HDTendiesBackupEntry *> *entries = [NSMutableArray array];
-    for (NSString *name in items) {
-        if (![name hasSuffix:@".meta.plist"]) continue;
-        NSString *metaPath = [dir stringByAppendingPathComponent:name];
-        NSDictionary *meta = [NSDictionary dictionaryWithContentsOfFile:metaPath];
-        NSString *originalPath = meta[@"originalPath"];
-        NSString *backupPath = meta[@"backupPath"];
-        if (!originalPath.length || !backupPath.length || ![fm fileExistsAtPath:backupPath]) continue;
-
-        HDTendiesBackupEntry *entry = [HDTendiesBackupEntry new];
-        entry.originalPath = originalPath;
-        entry.backupPath = backupPath;
-        entry.metaPath = metaPath;
-        entry.timestamp = meta[@"createdAt"] ?: @"";
-        [entries addObject:entry];
-    }
-
-    [entries sortUsingComparator:^NSComparisonResult(HDTendiesBackupEntry *a, HDTendiesBackupEntry *b) {
-        return [b.timestamp compare:a.timestamp];
-    }];
-    return entries;
-}
-
-- (void)restoreBackupEntry:(HDTendiesBackupEntry *)entry
-          forceBypassCache:(BOOL)forceBypassCache
-                completion:(HDTendiesApplyCompletion)completion {
-    dispatch_queue_t queue = self.workQueue ?: dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
-    dispatch_async(queue, ^{
-        NSError *error = nil;
-        BOOL ok = NO;
-
-        NSString *snapshotPath = [entry valueForKey:@"path"];
-        if (![snapshotPath isKindOfClass:[NSString class]] || snapshotPath.length == 0) {
-            snapshotPath = [entry valueForKey:@"snapshotPath"];
-        }
-
-        NSString *targetPath = self.posterBoardContainerPath;
-        NSFileManager *fm = [NSFileManager defaultManager];
-        BOOL isDir = NO;
-
-        if (![snapshotPath isKindOfClass:[NSString class]] ||
-            ![fm fileExistsAtPath:snapshotPath isDirectory:&isDir] || !isDir) {
-            error = [self errorWithCode:HDTendiesErrorInvalidFile
-                            description:@"Снапшот бэкапа не найден"];
-        } else if (targetPath.length == 0) {
-            error = [self errorWithCode:HDTendiesErrorInvalidFile
-                            description:@"Путь к контейнеру PosterBoard не задан"];
-        } else if (![self acquireWritableGrantForPath:targetPath forceBypassCache:forceBypassCache]) {
-            error = [self errorWithCode:HDTendiesErrorInvalidFile
-                            description:@"Нет доступа на запись в контейнер PosterBoard"];
-        } else {
-            ok = [self replaceTargetDirectory:targetPath
-                        withSnapshotDirectory:snapshotPath
-                                        error:&error];
-            if (ok) {
-                [self emitLevel:@"INFO" format:@"[Tendies][Restore] Восстановлено из %@", snapshotPath];
-            } else {
-                [self emitLevel:@"WARN" format:@"[Tendies][Restore] Ошибка отката: %@",
-                 error.localizedDescription ?: @"unknown"];
-            }
-        }
-
-        if (completion) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                completion(ok, error.localizedDescription);
-            });
-        }
-    });
-}
-
 - (BOOL)replaceTargetDirectory:(NSString *)targetPath
            withSnapshotDirectory:(NSString *)snapshotPath
                              error:(NSError * _Nullable * _Nullable)outError {
@@ -681,91 +587,6 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
 
     return YES;
 }
-
-
-- (nullable NSString *)saveBackupToDocumentsForOriginalPath:(NSString *)originalPath
-                                                      error:(NSError * _Nullable * _Nullable)error {
-    NSFileManager *fm = [NSFileManager defaultManager];
-    NSString *backupsDir = [self backupsDirectoryPath];
-    if (![fm createDirectoryAtPath:backupsDir withIntermediateDirectories:YES attributes:nil error:error]) {
-        return nil;
-    }
-
-    NSString *timestamp = [NSString stringWithFormat:@"%.0f", [NSDate date].timeIntervalSince1970];
-    NSString *backupPath = [backupsDir stringByAppendingPathComponent:
-                            [NSString stringWithFormat:@"%@_%@", timestamp, originalPath.lastPathComponent]];
-
-    if (![fm copyItemAtPath:originalPath toPath:backupPath error:error]) {
-        return nil;
-    }
-
-    NSDictionary *meta = @{
-        @"originalPath": originalPath,
-        @"backupPath": backupPath,
-        @"createdAt": timestamp
-    };
-    [meta writeToFile:[backupPath stringByAppendingPathExtension:@"meta.plist"] atomically:YES];
-    return backupPath;
-}
-
-- (BOOL)createBackupBeforeApplyingWithError:(NSError * _Nullable * _Nullable)outError {
-    NSString *sourcePath = self.posterBoardContainerPath;
-    if (sourcePath.length == 0) {
-        if (outError) {
-            *outError = [self errorWithCode:HDTendiesErrorInvalidFile
-                                description:@"Путь к контейнеру PosterBoard не задан"];
-        }
-        return NO;
-    }
-
-    NSFileManager *fm = [NSFileManager defaultManager];
-    BOOL isDir = NO;
-    if (![fm fileExistsAtPath:sourcePath isDirectory:&isDir] || !isDir) {
-        if (outError) {
-            *outError = [self errorWithCode:HDTendiesErrorInvalidFile
-                                description:@"Каталог PosterBoard для бэкапа не найден"];
-        }
-        return NO;
-    }
-
-    NSString *backupsRoot = [self backupsDirectoryPath];
-    if (backupsRoot.length == 0) {
-        if (outError) {
-            *outError = [self errorWithCode:HDTendiesErrorInvalidFile
-                                description:@"Не задан каталог бэкапов"];
-        }
-        return NO;
-    }
-
-    if (![fm createDirectoryAtPath:backupsRoot withIntermediateDirectories:YES attributes:nil error:outError]) {
-        return NO;
-    }
-
-    NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
-    formatter.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
-    formatter.dateFormat = @"yyyyMMdd-HHmmss";
-    NSString *stamp = [formatter stringFromDate:[NSDate date]];
-    NSString *backupName = [NSString stringWithFormat:@"tendies-backup-%@-%@.snapshot",
-                            stamp,
-                            [[[NSUUID UUID] UUIDString] substringToIndex:6]];
-    NSString *backupPath = [backupsRoot stringByAppendingPathComponent:backupName];
-
-    NSError *copyError = nil;
-    BOOL copied = [fm copyItemAtPath:sourcePath toPath:backupPath error:&copyError];
-    if (!copied) {
-        [fm removeItemAtPath:backupPath error:nil];
-        [self emitLevel:@"WARN" format:@"[Tendies][Backup] Снапшот не удался (%@ -> %@): %@",
-         sourcePath, backupPath, copyError.localizedDescription ?: @"unknown"];
-        if (outError) {
-            *outError = copyError;
-        }
-        return NO;
-    }
-
-    [self emitLevel:@"INFO" format:@"[Tendies][Backup] Сохранён снапшот: %@", backupPath];
-    return YES;
-}
-
 
 #pragma mark - Grant Cascade (W:1)
 
@@ -840,36 +661,6 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
 - (BOOL)tryFileIDGrantForPath:(NSString *)path requireWritable:(BOOL)writable forceBypassCache:(BOOL)bypass {
     (void)writable; (void)bypass;
     return [self runGrantRoute:Hotd0gGrantRouteFileID path:path name:@"hd_fid_grant"];
-}
-
-
-#pragma mark - Atomic Write
-
-- (BOOL)atomicCopyFromURL:(NSURL *)sourceURL
-                   toPath:(NSString *)destinationPath
-                    error:(NSError * _Nullable * _Nullable)error {
-    NSFileManager *fm = [NSFileManager defaultManager];
-    NSString *parentDir = destinationPath.stringByDeletingLastPathComponent;
-    NSString *tempPath = [parentDir stringByAppendingPathComponent:
-                          [NSString stringWithFormat:@".%@.tmp", [[NSUUID UUID] UUIDString]]];
-
-    NSData *payload = [NSData dataWithContentsOfURL:sourceURL options:NSDataReadingMappedIfSafe error:error];
-    if (!payload || ![payload writeToFile:tempPath options:NSDataWritingAtomic error:error]) {
-        return NO;
-    }
-
-    NSURL *destURL = [NSURL fileURLWithPath:destinationPath];
-    NSURL *tempURL = [NSURL fileURLWithPath:tempPath];
-
-    BOOL ok = [fm fileExistsAtPath:destinationPath]
-        ? [fm replaceItemAtURL:destURL withItemAtURL:tempURL backupItemName:nil
-                       options:NSFileManagerItemReplacementUsingNewMetadataOnly resultingItemURL:nil error:error]
-        : [fm moveItemAtURL:tempURL toURL:destURL error:error];
-
-    if (!ok) {
-        [fm removeItemAtPath:tempPath error:nil];
-    }
-    return ok;
 }
 
 #pragma mark - Respring
