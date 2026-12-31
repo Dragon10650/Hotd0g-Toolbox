@@ -27,7 +27,9 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
 @implementation HDTendiesBackupEntry
 @end
 
-@interface HDTendiesWallpaperManager ()
+@interface HDTendiesWallpaperManager () {
+    dispatch_queue_t _workQueue; 
+}
 
 - (void)emitLevel:(NSString *)level format:(NSString *)format, ... NS_FORMAT_FUNCTION(2, 3);
 - (NSError *)errorWithCode:(NSInteger)code description:(NSString *)description;
@@ -430,6 +432,7 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
             [fm removeItemAtPath:tempRoot error:nil];
         }
     }
+}
 
 #pragma mark - Backups & Restore
 
