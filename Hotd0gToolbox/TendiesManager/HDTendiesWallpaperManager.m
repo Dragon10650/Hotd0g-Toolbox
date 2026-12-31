@@ -489,6 +489,25 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
     return YES;
 }
 
+- (BOOL)verifyTargetWritableAtPath:(NSString *)targetPath error:(NSError * _Nullable * _Nullable)outError {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    if (![fm fileExistsAtPath:targetPath]) {
+        if (outError) {
+            *outError = [self errorWithCode:HDTendiesErrorInvalidFile
+                                description:@"Целевой каталог PosterBoard не найден (возможно, W:0)."];
+        }
+        return NO;
+    }
+    if (![fm isWritableFileAtPath:targetPath]) {
+        if (outError) {
+            *outError = [self errorWithCode:HDTendiesErrorInvalidFile
+                                description:@"Нет прав на запись в PosterBoard (W:0); запись отменена."];
+        }
+        return NO;
+    }
+    return YES;
+}
+
 - (BOOL)applyTendiesPackageAtURL:(NSURL *)packageURL
                 forceBypassCache:(BOOL)forceBypassCache
                  respringAfter:(BOOL)respringAfter
@@ -525,10 +544,30 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
             return NO;
         }
 
+        // Проверка W:0: грант мог вернуться, но фактической записи в targetPath нет
+        NSError *writeErr = nil;
+        if (![fm fileExistsAtPath:targetPath] || ![fm isWritableFileAtPath:targetPath]) {
+            writeErr = [NSError errorWithDomain:@"HDTendiesErrorDomain"
+                                           code:13
+                                       userInfo:@{NSLocalizedDescriptionKey: @"Нет прав на запись (W:0) в целевой каталог PosterBoard"}];
+            [self emitLevel:@"WARN" format:@"[Tendies][Apply] %@", writeErr.localizedDescription];
+            if (outError) {
+                *outError = writeErr;
+            }
+            return NO;
+        }
+
         applied = [self copyTendiesPayloadFromDirectory:preparedDir
                                           toTargetPath:targetPath
-                                                 error:outError];
-        if (!applied) {
+                                                 error:&writeErr];
+        if (!applied || writeErr != nil) {
+            NSError *effectiveError = writeErr ?: [NSError errorWithDomain:@"HDTendiesErrorDomain"
+                                                                     code:14
+                                                                 userInfo:@{NSLocalizedDescriptionKey: @"Копирование в PosterBoard не выполнено (возможен W:0)"}];
+            [self emitLevel:@"WARN" format:@"[Tendies][Apply] Ошибка записи: %@", effectiveError.localizedDescription];
+            if (outError) {
+                *outError = effectiveError;
+            }
             return NO;
         }
 
