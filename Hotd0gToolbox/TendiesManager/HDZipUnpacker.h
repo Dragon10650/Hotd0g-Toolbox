@@ -4,7 +4,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 FOUNDATION_EXPORT NSErrorDomain const HDZipErrorDomain;
 
-typedef NS_ERROR_ENUM(NSInteger, HDZipErrorCode) {
+typedef NS_ENUM(NSInteger, HDZipErrorCode) {
     HDZipErrorOpenFailed = 1,
     HDZipErrorInvalidArchive = 2,
     HDZipErrorUnsupportedCompression = 3,
