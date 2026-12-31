@@ -3,6 +3,7 @@
 #import "Hotd0gExploitShim.h"
 #import <UIKit/UIKit.h>
 #import <dlfcn.h>
+#import <objc/message.h>
 
 static NSString * const kHDTendiesErrorDomain = @"com.hotd0gtoolbox.tendies";
 static NSString * const kHDPosterBoardBundleID = @"com.apple.PosterBoard";
@@ -31,8 +32,10 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
     dispatch_queue_t _workQueue; 
 }
 
+@property (nonatomic, strong) dispatch_queue_t workQueue
+
 - (void)emitLevel:(NSString *)level format:(NSString *)format, ... NS_FORMAT_FUNCTION(2, 3);
-- (NSError *)errorWithCode:(NSInteger)code description:(NSString *)description;
+- (NSError *)errorWithCode:(HDTendiesErrorCode)code description:(NSString *)description;
 - (BOOL)acquireWritableGrantForPath:(NSString *)path forceBypassCache:(BOOL)forceBypassCache;
 - (BOOL)copyTendiesPayloadFromDirectory:(NSString *)sourceDir
                            toTargetPath:(NSString *)targetPath
