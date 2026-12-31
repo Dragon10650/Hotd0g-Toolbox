@@ -736,20 +736,24 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
         WKWebViewConfiguration *cfg = [[WKWebViewConfiguration alloc] init];
         WKWebView *webView = [[WKWebView alloc] initWithFrame:CGRectMake(0, 0, 1, 1) configuration:cfg];
         webView.alpha = 0.01;
+        webView.navigationDelegate = (id<WKNavigationDelegate>)self;
         [hostWindow addSubview:webView];
 
-        // Минимальный WebGL/GPU-триггер в духе WebKit GPU-process respring
-        NSString *html = @"<!doctype html><html><body><canvas id='c' width='256' height='256'></canvas>"
-                          "<script>"
-                          "const gl = c.getContext('webgl2') || c.getContext('webgl');"
-                          "if (gl) { for (let i=0;i<2000;i++){ gl.clear(gl.COLOR_BUFFER_BIT); } }"
-                          "</script></body></html>";
-        [webView loadHTMLString:html baseURL:nil];
-
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        __block BOOL finished = NO;
+        void (^finish)(BOOL) = ^(BOOL ok) {
+            if (finished) return;
+            finished = YES;
             [webView removeFromSuperview];
-            if (completion) completion(YES);
+            if (completion) completion(ok);
+        };
+
+        // Таймаут без ложного YES: если респринг не произошёл, честно возвращаем NO
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            finish(NO);
         });
+
+        NSString *html = @"<!doctype html><html><body><canvas id='c' width='128' height='128'></canvas></body></html>";
+        [webView loadHTMLString:html baseURL:nil];
     });
 }
 
@@ -780,6 +784,13 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
                             description:@"Респринг не сработал; выполните перезапуск вручную"];
     }
     return NO;
+}
+
+#pragma mark - WKNavigationDelegate (диагностика обрыва процесса)
+
+- (void)webViewWebContentProcessDidTerminate:(WKWebView *)webView {
+    (void)webView;
+    [self emitLevel:@"INFO" format:@"[Tendies][Respring] WebContent процесс завершён"];
 }
 
 #pragma mark - Logging & Helpers
