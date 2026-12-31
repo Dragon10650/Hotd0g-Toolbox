@@ -28,8 +28,18 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
 @end
 
 @interface HDTendiesWallpaperManager ()
-@property (nonatomic, strong) dispatch_queue_t workQueue;
+
+- (void)emitLevel:(NSString *)level format:(NSString *)format, ... NS_FORMAT_FUNCTION(2, 3);
+- (NSError *)errorWithCode:(NSInteger)code description:(NSString *)description;
+- (BOOL)acquireWritableGrantForPath:(NSString *)path forceBypassCache:(BOOL)forceBypassCache;
+- (BOOL)copyTendiesPayloadFromDirectory:(NSString *)sourceDir
+                           toTargetPath:(NSString *)targetPath
+                                  error:(NSError * _Nullable * _Nullable)outError;
+- (BOOL)performRespringWithError:(NSError * _Nullable * _Nullable)outError;
+- (nullable NSString *)resolvePRBStoreDirectoryInContainer:(NSString *)containerPath;
+
 @end
+
 
 @interface HDLSWorkspaceStub : NSObject
 + (id)defaultWorkspace;
