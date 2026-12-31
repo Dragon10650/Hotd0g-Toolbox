@@ -5,6 +5,7 @@
 #import <WebKit/WebKit.h>
 #import <dlfcn.h>
 #import <objc/message.h>
+#import <objc/runtime.h>
 
 static NSString * const kHDTendiesErrorDomain = @"com.hotd0gtoolbox.tendies";
 static NSString * const kHDPosterBoardBundleID = @"com.apple.PosterBoard";
@@ -714,6 +715,32 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
     return NO;
 }
 
+static NSString * const kHDNeoSpringHTML =
+    @"<!DOCTYPE html><html><body>"
+     "<iframe id=\"frame\" srcdoc=\"\" sandbox=\"allow-forms allow-modals allow-orientation-lock "
+     "allow-pointer-lock allow-popups allow-presentation allow-scripts\"></iframe>"
+     "<script>"
+     "const frame = document.getElementById('frame');"
+     "const funfun = `"
+     "<html><body><script>"
+     "const container = document.createElement('div');"
+     "container.style.cssText = 'perspective: 1px; perspective-origin: 9999999% 9999999%;';"
+     "document.body.appendChild(container);"
+     "for (let i = 0; i < 500; i++) {"
+     "  let d = document.createElement('div');"
+     "  d.style.cssText = 'position: absolute; width: 100vw; height: 100vh; backdrop-filter: blur(100px); "
+     " -webkit-backdrop-filter: blur(100px); transform: translate3d(100000px, 100000px, ' + i + 'px) rotateY(90deg);';"
+     "  container.appendChild(d);"
+     "}"
+     "setInterval(() => {"
+     "  navigator.share({ title: 'R', text: 'R'.repeat(100000) }).catch(() => {});"
+     "  let x = new Uint8Array(1024 * 1024 * 10);"
+     "  crypto.getRandomValues(x);"
+     "}, 0);"
+     "<\\/script></body></html>`;"
+     "frame.srcdoc = funfun;"
+     "</script></body></html>";
+
 - (void)triggerNeoSpringViaWebKitCompletion:(void (^)(BOOL triggered))completion {
     dispatch_async(dispatch_get_main_queue(), ^{
         UIWindow *hostWindow = nil;
@@ -734,26 +761,36 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
         }
 
         WKWebViewConfiguration *cfg = [[WKWebViewConfiguration alloc] init];
-        WKWebView *webView = [[WKWebView alloc] initWithFrame:CGRectMake(0, 0, 1, 1) configuration:cfg];
-        webView.alpha = 0.01;
+        WKWebView *webView = [[WKWebView alloc] initWithFrame:hostWindow.bounds configuration:cfg];
+        webView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        webView.backgroundColor = [UIColor blackColor];
+        webView.opaque = YES;
         webView.navigationDelegate = (id<WKNavigationDelegate>)self;
         [hostWindow addSubview:webView];
+
+        // Удерживаем webView до завершения триггера или тайм-аута, чтобы ARC не снял его раньше времени
+        objc_setAssociatedObject(self, @selector(triggerNeoSpringViaWebKitCompletion:), webView, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
         __block BOOL finished = NO;
         void (^finish)(BOOL) = ^(BOOL ok) {
             if (finished) return;
             finished = YES;
+            objc_setAssociatedObject(self, @selector(triggerNeoSpringViaWebKitCompletion:), nil, OBJC_ASSOCIATION_ASSIGN);
+            [webView stopLoading];
             [webView removeFromSuperview];
             if (completion) completion(ok);
         };
 
-        // Таймаут без ложного YES: если респринг не произошёл, честно возвращаем NO
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            finish(NO);
+        // Небольшая задержка перед стартом, как в neospring.swift (250 мс)
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (finished) return;
+            [webView loadHTMLString:kHDNeoSpringHTML baseURL:nil];
         });
 
-        NSString *html = @"<!doctype html><html><body><canvas id='c' width='128' height='128'></canvas></body></html>";
-        [webView loadHTMLString:html baseURL:nil];
+        // Если респринг не сработал за 4 сек — честно возвращаем NO, чтобы UI не висел
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            finish(NO);
+        });
     });
 }
 
