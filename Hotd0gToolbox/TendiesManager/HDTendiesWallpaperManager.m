@@ -322,9 +322,8 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
     }
     if (!packageURL || packageURL.path.length == 0) {
         if (outError) {
-            *outError = [NSError errorWithDomain:@"HDTendiesErrorDomain"
-                                           code:400
-                                       userInfo:@{NSLocalizedDescriptionKey: @"Пустой путь к пакету .tendies"}];
+            *outError = [self errorWithCode:HDTendiesErrorInvalidFile
+                                description:@"Пустой путь к пакету .tendies"];
         }
         return nil;
     }
@@ -333,9 +332,8 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
     BOOL isDir = NO;
     if (![fm fileExistsAtPath:packageURL.path isDirectory:&isDir]) {
         if (outError) {
-            *outError = [NSError errorWithDomain:@"HDTendiesErrorDomain"
-                                           code:404
-                                       userInfo:@{NSLocalizedDescriptionKey: @"Пакет .tendies не найден"}];
+            *outError = [self errorWithCode:HDTendiesErrorInvalidFile
+                                description:@"Пакет .tendies не найден"];
         }
         return nil;
     }
@@ -356,7 +354,7 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
                                              error:&zipError];
     if (!unpacked) {
         [fm removeItemAtPath:extractRoot error:nil];
-        [self emitLevel:@"WARN" format:@"[Tendies][Unpack] ZIP не распакован (%@), пробуем как сырую директорию",
+        [self emitLevel:@"WARN" format:@"[Tendies][Unpack] ZIP не распакован: %@",
          zipError.localizedDescription ?: @"unknown"];
         if (outError) {
             *outError = zipError;
@@ -368,10 +366,14 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
         *tempRootOut = extractRoot;
     }
 
-    // Если внутри архива одна папка-обёртка — спускаемся в неё
-    NSArray<NSString *> *entries = [fm contentsOfDirectoryAtPath:extractRoot error:nil];
+    NSArray<NSString *> *rawEntries = [fm contentsOfDirectoryAtPath:extractRoot error:nil];
+    NSArray<NSString *> *entries = [rawEntries filteredArrayUsingPredicate:
+        [NSPredicate predicateWithFormat:@"NOT (SELF IN %@)", @[@".DS_Store", @"__MACOSX"]]];
+
+    // Если внутри архива одна папка-обёртка (кроме Store/descriptors, которые могут нести контекст), опускаемся в неё
     if (entries.count == 1) {
-        NSString *onlyItem = [extractRoot stringByAppendingPathComponent:entries.firstObject];
+        NSString *onlyName = entries.firstObject;
+        NSString *onlyItem = [extractRoot stringByAppendingPathComponent:onlyName];
         BOOL subIsDir = NO;
         if ([fm fileExistsAtPath:onlyItem isDirectory:&subIsDir] && subIsDir) {
             return onlyItem;
@@ -433,24 +435,42 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
         return NO;
     }
 
-    if (![fm createDirectoryAtPath:targetPath withIntermediateDirectories:YES attributes:nil error:outError]) {
+    NSString *effectiveSourceDir = sourceDir;
+    NSString *effectiveTargetPath = targetPath;
+
+    NSArray<NSString *> *rawItems = [fm contentsOfDirectoryAtPath:effectiveSourceDir error:outError];
+    if (!rawItems) {
         return NO;
     }
 
-    NSArray<NSString *> *items = [fm contentsOfDirectoryAtPath:sourceDir error:outError];
-    if (!items) {
-        return NO;
-    }
-
-    // Пропускаем служебный мусор архива
     NSPredicate *filter = [NSPredicate predicateWithFormat:@"NOT (SELF IN %@)", @[@".DS_Store", @"__MACOSX"]];
-    NSArray<NSString *> *payloadItems = [items filteredArrayUsingPredicate:filter];
+    NSArray<NSString *> *payloadItems = [rawItems filteredArrayUsingPredicate:filter];
+
+    // Убираем дубликат descriptors/descriptors, если целевой путь уже указывает на descriptors
+    if (payloadItems.count == 1 &&
+        [[payloadItems.firstObject lowercaseString] isEqualToString:@"descriptors"] &&
+        [[effectiveTargetPath.lastPathComponent lowercaseString] isEqualToString:@"descriptors"]) {
+        NSString *nested = [effectiveSourceDir stringByAppendingPathComponent:payloadItems.firstObject];
+        BOOL isNestedDir = NO;
+        if ([fm fileExistsAtPath:nested isDirectory:&isNestedDir] && isNestedDir) {
+            NSArray<NSString *> *nestedRaw = [fm contentsOfDirectoryAtPath:nested error:outError];
+            if (!nestedRaw) {
+                return NO;
+            }
+            effectiveSourceDir = nested;
+            payloadItems = [nestedRaw filteredArrayUsingPredicate:filter];
+            [self emitLevel:@"INFO" format:@"[Tendies][Copy] Снят дубликат descriptors -> %@", effectiveSourceDir];
+        }
+    }
+
+    if (![fm createDirectoryAtPath:effectiveTargetPath withIntermediateDirectories:YES attributes:nil error:outError]) {
+        return NO;
+    }
 
     for (NSString *item in payloadItems) {
-        NSString *srcItem = [sourceDir stringByAppendingPathComponent:item];
-        NSString *dstItem = [targetPath stringByAppendingPathComponent:item];
+        NSString *srcItem = [effectiveSourceDir stringByAppendingPathComponent:item];
+        NSString *dstItem = [effectiveTargetPath stringByAppendingPathComponent:item];
 
-        // Не следуем по симлинкам при копировании
         NSDictionary<NSFileAttributeKey, id> *attrs = [fm attributesOfItemAtPath:srcItem error:nil];
         if ([attrs[NSFileType] isEqualToString:NSFileTypeSymbolicLink]) {
             [self emitLevel:@"WARN" format:@"[Tendies][Copy] Пропущен symlink: %@", item];
@@ -476,10 +496,9 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
     }
 
     [self emitLevel:@"INFO" format:@"[Tendies][Copy] Скопировано элементов: %lu -> %@",
-     (unsigned long)payloadItems.count, targetPath];
+     (unsigned long)payloadItems.count, effectiveTargetPath];
     return YES;
 }
-
 
 - (BOOL)applyTendiesPackageAtURL:(NSURL *)packageURL
                 forceBypassCache:(BOOL)forceBypassCache
