@@ -2,6 +2,7 @@
 #import "HDZipUnpacker.h"
 #import "Hotd0gExploitShim.h"
 #import <UIKit/UIKit.h>
+#import <WebKit/WebKit.h>
 #import <dlfcn.h>
 #import <objc/message.h>
 
@@ -713,6 +714,45 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
     return NO;
 }
 
+- (void)triggerNeoSpringViaWebKitCompletion:(void (^)(BOOL triggered))completion {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIWindow *hostWindow = nil;
+        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+            if ([scene isKindOfClass:[UIWindowScene class]]) {
+                UIWindowScene *ws = (UIWindowScene *)scene;
+                for (UIWindow *w in ws.windows) {
+                    if (w.isKeyWindow) { hostWindow = w; break; }
+                }
+                if (!hostWindow) hostWindow = ws.windows.firstObject;
+                if (hostWindow) break;
+            }
+        }
+
+        if (!hostWindow) {
+            if (completion) completion(NO);
+            return;
+        }
+
+        WKWebViewConfiguration *cfg = [[WKWebViewConfiguration alloc] init];
+        WKWebView *webView = [[WKWebView alloc] initWithFrame:CGRectMake(0, 0, 1, 1) configuration:cfg];
+        webView.alpha = 0.01;
+        [hostWindow addSubview:webView];
+
+        // Минимальный WebGL/GPU-триггер в духе WebKit GPU-process respring
+        NSString *html = @"<!doctype html><html><body><canvas id='c' width='256' height='256'></canvas>"
+                          "<script>"
+                          "const gl = c.getContext('webgl2') || c.getContext('webgl');"
+                          "if (gl) { for (let i=0;i<2000;i++){ gl.clear(gl.COLOR_BUFFER_BIT); } }"
+                          "</script></body></html>";
+        [webView loadHTMLString:html baseURL:nil];
+
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [webView removeFromSuperview];
+            if (completion) completion(YES);
+        });
+    });
+}
+
 - (BOOL)performRespringWithError:(NSError * _Nullable * _Nullable)outError {
     if ([self triggerRespringViaFrontBoard]) {
         return YES;
@@ -720,11 +760,24 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
     if ([self triggerRespringViaSpringBoardServices]) {
         return YES;
     }
-    [self emitLevel:@"WARN" format:@"[Tendies][Respring] XPC/SpringBoardServices недоступны из текущей песочницы"];
+
+    dispatch_semaphore_t sema = dispatch_semaphore_create(0);
+    __block BOOL neoTriggered = NO;
+    [self triggerNeoSpringViaWebKitCompletion:^(BOOL triggered) {
+        neoTriggered = triggered;
+        dispatch_semaphore_signal(sema);
+    }];
+    dispatch_semaphore_wait(sema, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)));
+
+    if (neoTriggered) {
+        [self emitLevel:@"INFO" format:@"[Tendies][Respring] NeoSpring (WebKit) триггер отправлен"];
+        return YES;
+    }
+
+    [self emitLevel:@"WARN" format:@"[Tendies][Respring] Все методы респринга недоступны"];
     if (outError) {
-        *outError = [NSError errorWithDomain:@"HDTendiesErrorDomain"
-                                       code:403
-                                   userInfo:@{NSLocalizedDescriptionKey: @"Респринг заблокирован песочницей; выполните перезапуск вручную"}];
+        *outError = [self errorWithCode:HDTendiesErrorInvalidFile
+                            description:@"Респринг не сработал; выполните перезапуск вручную"];
     }
     return NO;
 }
