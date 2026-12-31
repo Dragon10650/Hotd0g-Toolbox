@@ -6,10 +6,8 @@
 @property (nonatomic, strong, nullable) NSURL *selectedURL;
 @property (nonatomic, strong) UILabel *pathLabel;
 @property (nonatomic, strong) UILabel *statusLabel;
-@property (nonatomic, strong) UISwitch *backupSwitch;
 @property (nonatomic, strong) UISwitch *bypassSwitch;
 @property (nonatomic, strong) UIButton *applyButton;
-@property (nonatomic, strong) UIButton *restoreButton;
 @property (nonatomic, strong) UIButton *respringButton;
 @end
 
@@ -57,10 +55,6 @@
     self.pathLabel.text = @"Файл не выбран";
     [stack addArrangedSubview:self.pathLabel];
 
-    self.backupSwitch = [UISwitch new];
-    self.backupSwitch.on = YES;
-    [stack addArrangedSubview:[self rowWithTitle:@"Сохранять бэкап в Documents" toggle:self.backupSwitch]];
-
     self.bypassSwitch = [UISwitch new];
     self.bypassSwitch.on = NO;
     [stack addArrangedSubview:[self rowWithTitle:@"Force bypass cache (W:1)" toggle:self.bypassSwitch]];
@@ -76,11 +70,6 @@
     }
     [self.applyButton addTarget:self action:@selector(applySelected) forControlEvents:UIControlEventTouchUpInside];
     [stack addArrangedSubview:self.applyButton];
-
-    self.restoreButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [self.restoreButton setTitle:@"Откатить последний бэкап" forState:UIControlStateNormal];
-    [self.restoreButton addTarget:self action:@selector(restoreLatestBackup) forControlEvents:UIControlEventTouchUpInside];
-    [stack addArrangedSubview:self.restoreButton];
 
     self.respringButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [self.respringButton setTitle:@"Респринг (обновить PosterBoard)" forState:UIControlStateNormal];
@@ -174,27 +163,10 @@
     self.statusLabel.text = @"Запись в PosterBoard...";
 
     [[HDTendiesWallpaperManager sharedManager] applyTendiesPackageAtURL:self.selectedURL
-                                                         createBackup:self.backupSwitch.isOn
                                                      forceBypassCache:self.bypassSwitch.isOn
                                                            completion:^(BOOL success, NSString * _Nullable errorMessage) {
         self.applyButton.enabled = YES;
         self.statusLabel.text = success ? @"Записано. Выполните респринг." : (errorMessage ?: @"Ошибка применения");
-    }];
-}
-
-- (void)restoreLatestBackup {
-    NSArray<HDTendiesBackupEntry *> *backups = [[HDTendiesWallpaperManager sharedManager] availableBackups];
-    HDTendiesBackupEntry *latest = backups.firstObject;
-    if (!latest) {
-        self.statusLabel.text = @"Бэкапы не найдены";
-        return;
-    }
-
-    self.statusLabel.text = @"Откат бэкапа...";
-    [[HDTendiesWallpaperManager sharedManager] restoreBackupEntry:latest
-                                                forceBypassCache:self.bypassSwitch.isOn
-                                                      completion:^(BOOL success, NSString * _Nullable errorMessage) {
-        self.statusLabel.text = success ? @"Бэкап восстановлен." : (errorMessage ?: @"Ошибка отката");
     }];
 }
 
