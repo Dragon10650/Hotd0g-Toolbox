@@ -32,7 +32,7 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
     dispatch_queue_t _workQueue; 
 }
 
-@property (nonatomic, strong) dispatch_queue_t workQueue
+@property (nonatomic, strong) dispatch_queue_t workQueue;
 
 - (void)emitLevel:(NSString *)level format:(NSString *)format, ... NS_FORMAT_FUNCTION(2, 3);
 - (NSError *)errorWithCode:(HDTendiesErrorCode)code description:(NSString *)description;
@@ -385,7 +385,7 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
 - (void)applyTendiesPackageAtURL:(NSURL *)fileURL
                     createBackup:(BOOL)createBackup
                 forceBypassCache:(BOOL)forceBypassCache
-                      completion:(nullable HDTendiesApplyCompletion)completion {
+                      completion:(HDTendiesApplyCompletion)completion {
     dispatch_queue_t queue = self.workQueue ?: dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
     dispatch_async(queue, ^{
         NSError *error = nil;
@@ -406,7 +406,7 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
 
         if (completion) {
             dispatch_async(dispatch_get_main_queue(), ^{
-                completion(ok, error);
+                completion(ok, error.localizedDescription);
             });
         }
     });
@@ -509,7 +509,7 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
 
 - (void)restoreBackupEntry:(HDTendiesBackupEntry *)entry
           forceBypassCache:(BOOL)forceBypassCache
-                completion:(nullable HDTendiesApplyCompletion)completion {
+                completion:(HDTendiesApplyCompletion)completion {
     dispatch_queue_t queue = self.workQueue ?: dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
     dispatch_async(queue, ^{
         NSError *error = nil;
@@ -548,7 +548,7 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
 
         if (completion) {
             dispatch_async(dispatch_get_main_queue(), ^{
-                completion(ok, error);
+                completion(ok, error.localizedDescription);
             });
         }
     });
@@ -793,7 +793,7 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
         BOOL ok = [self performRespringWithError:&error];
         if (completion) {
             dispatch_async(dispatch_get_main_queue(), ^{
-                completion(ok, error);
+                completion(ok, error.localizedDescription);
             });
         }
     });
