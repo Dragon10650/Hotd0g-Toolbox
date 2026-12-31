@@ -1,4 +1,5 @@
 #import "HDTendiesWallpaperManager.h"
+#import "HDZipUnpacker.h"
 #import "Hotd0gExploitShim.h"
 #import <UIKit/UIKit.h>
 #import <dlfcn.h>
@@ -281,62 +282,144 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
     return YES;
 }
 
+#pragma mark - Unpack
+
+- (BOOL)extractZipArchiveAtPath:(NSString *)zipPath
+                    toDirectory:(NSString *)destDir
+                          error:(NSError **)outError {
+    return [HDZipUnpacker unzipFileAtPath:zipPath
+                              toDirectory:destDir
+                            maxTotalBytes:256ULL * 1024ULL * 1024ULL
+                                    error:outError];
+}
+
+#pragma mark - Preparation
+
+- (nullable NSString *)prepareTendiesPackageAtURL:(NSURL *)packageURL
+                                   tempRootOut:(NSString * _Nullable * _Nullable)tempRootOut
+                                         error:(NSError * _Nullable * _Nullable)outError {
+    if (tempRootOut) {
+        *tempRootOut = nil;
+    }
+    if (!packageURL || packageURL.path.length == 0) {
+        if (outError) {
+            *outError = [NSError errorWithDomain:@"HDTendiesErrorDomain"
+                                           code:400
+                                       userInfo:@{NSLocalizedDescriptionKey: @"Пустой путь к пакету .tendies"}];
+        }
+        return nil;
+    }
+
+    NSFileManager *fm = [NSFileManager defaultManager];
+    BOOL isDir = NO;
+    if (![fm fileExistsAtPath:packageURL.path isDirectory:&isDir]) {
+        if (outError) {
+            *outError = [NSError errorWithDomain:@"HDTendiesErrorDomain"
+                                           code:404
+                                       userInfo:@{NSLocalizedDescriptionKey: @"Пакет .tendies не найден"}];
+        }
+        return nil;
+    }
+
+    // Если пакет уже распакован в папку — используем напрямую
+    if (isDir) {
+        return packageURL.path;
+    }
+
+    NSString *extractRoot = [[NSTemporaryDirectory()
+        stringByAppendingPathComponent:@"tendies_unpack"]
+        stringByAppendingPathComponent:[NSUUID UUID].UUIDString];
+
+    NSError *zipError = nil;
+    BOOL unpacked = [HDZipUnpacker unzipFileAtPath:packageURL.path
+                                       toDirectory:extractRoot
+                                     maxTotalBytes:256ULL * 1024ULL * 1024ULL
+                                             error:&zipError];
+    if (!unpacked) {
+        [fm removeItemAtPath:extractRoot error:nil];
+        [self emitLevel:@"WARN" format:@"[Tendies][Unpack] ZIP не распакован (%@), пробуем как сырую директорию",
+         zipError.localizedDescription ?: @"unknown"];
+        if (outError) {
+            *outError = zipError;
+        }
+        return nil;
+    }
+
+    if (tempRootOut) {
+        *tempRootOut = extractRoot;
+    }
+
+    // Если внутри архива одна папка-обёртка — спускаемся в неё
+    NSArray<NSString *> *entries = [fm contentsOfDirectoryAtPath:extractRoot error:nil];
+    if (entries.count == 1) {
+        NSString *onlyItem = [extractRoot stringByAppendingPathComponent:entries.firstObject];
+        BOOL subIsDir = NO;
+        if ([fm fileExistsAtPath:onlyItem isDirectory:&subIsDir] && subIsDir) {
+            return onlyItem;
+        }
+    }
+    return extractRoot;
+}
+
 #pragma mark - Apply
 
-- (void)applyTendiesPackageAtURL:(NSURL *)fileURL
-                    createBackup:(BOOL)createBackup
+- (BOOL)applyTendiesPackageAtURL:(NSURL *)packageURL
                 forceBypassCache:(BOOL)forceBypassCache
-                      completion:(HDTendiesApplyCompletion)completion {
-    dispatch_async(self.workQueue, ^{
-        NSError *validationError = nil;
-        if (![self validateTendiesPackageAtURL:fileURL error:&validationError]) {
-            [self emitLevel:@"ERROR" format:@"[Tendies] Валидация: %@", validationError.localizedDescription];
-            [self finishOnMain:completion success:NO message:validationError.localizedDescription];
-            return;
-        }
+                 respringAfter:(BOOL)respringAfter
+                           error:(NSError * _Nullable * _Nullable)outError {
+    NSString *tempRoot = nil;
+    NSString *preparedDir = [self prepareTendiesPackageAtURL:packageURL
+                                                tempRootOut:&tempRoot
+                                                      error:outError];
+    if (!preparedDir) {
+        return NO;
+    }
 
-        NSString *targetDir = [self resolvePosterBoardStorageDirectory];
-        if (targetDir.length == 0) {
-            NSString *msg = @"Не найден контейнер com.apple.PosterBoard. Укажите posterBoardContainerPath вручную.";
-            [self emitLevel:@"ERROR" format:@"[Tendies] %@", msg];
-            [self finishOnMain:completion success:NO message:msg];
-            return;
-        }
+    NSFileManager *fm = [NSFileManager defaultManager];
+    BOOL applied = NO;
 
-        NSFileManager *fm = [NSFileManager defaultManager];
-        NSString *grantTarget = [fm fileExistsAtPath:targetDir] ? targetDir : targetDir.stringByDeletingLastPathComponent;
-        if (![self acquireWritableGrantForPath:grantTarget forceBypassCache:forceBypassCache]) {
-            NSString *msg = [NSString stringWithFormat:@"Нет W:1 доступа к %@", grantTarget];
-            [self emitLevel:@"ERROR" format:@"[Tendies] %@", msg];
-            [self finishOnMain:completion success:NO message:msg];
-            return;
-        }
-
-        NSString *targetFilePath = [targetDir stringByAppendingPathComponent:fileURL.lastPathComponent];
-        if (createBackup && [fm fileExistsAtPath:targetFilePath]) {
-            NSError *backupError = nil;
-            NSString *backupPath = [self saveBackupToDocumentsForOriginalPath:targetFilePath error:&backupError];
-            if (!backupPath) {
-                NSString *msg = [NSString stringWithFormat:@"Бэкап не удался: %@", backupError.localizedDescription];
-                [self emitLevel:@"ERROR" format:@"[Tendies] %@", msg];
-                [self finishOnMain:completion success:NO message:msg];
-                return;
+    @try {
+        NSString *storeDir = [self resolvePRBStoreDirectoryInContainer:self.posterBoardContainerPath];
+        NSString *targetPath = storeDir.length > 0 ? storeDir : self.posterBoardContainerPath;
+        if (targetPath.length == 0) {
+            if (outError) {
+                *outError = [NSError errorWithDomain:@"HDTendiesErrorDomain"
+                                               code:404
+                                           userInfo:@{NSLocalizedDescriptionKey: @"Контейнер PosterBoard не найден"}];
             }
-            [self emitLevel:@"INFO" format:@"[Tendies] Бэкап: %@", backupPath];
+            return NO;
         }
 
-        NSError *writeError = nil;
-        if (![self atomicCopyFromURL:fileURL toPath:targetFilePath error:&writeError]) {
-            NSString *msg = [NSString stringWithFormat:@"Ошибка записи: %@", writeError.localizedDescription];
-            [self emitLevel:@"ERROR" format:@"[Tendies] %@", msg];
-            [self finishOnMain:completion success:NO message:msg];
-            return;
+        if (![self acquireWritableGrantForPath:targetPath forceBypassCache:forceBypassCache]) {
+            if (outError) {
+                *outError = [NSError errorWithDomain:@"HDTendiesErrorDomain"
+                                               code:1
+                                           userInfo:@{NSLocalizedDescriptionKey: @"Нет W:1 доступа к контейнеру PosterBoard"}];
+            }
+            return NO;
         }
 
-        [self emitLevel:@"INFO" format:@"[Tendies] Записано в descriptors: %@", targetFilePath];
-        [self finishOnMain:completion success:YES message:nil];
-    });
-}
+        applied = [self copyTendiesPayloadFromDirectory:preparedDir
+                                          toTargetPath:targetPath
+                                                 error:outError];
+        if (!applied) {
+            return NO;
+        }
+
+        if (respringAfter) {
+            NSError *respringError = nil;
+            if (![self performRespringWithError:&respringError]) {
+                [self emitLevel:@"WARN" format:@"[Tendies][Apply] Запись OK, но респринг не сработал: %@",
+                 respringError.localizedDescription];
+            }
+        }
+        return YES;
+    }
+    @finally {
+        if (tempRoot.length > 0) {
+            [fm removeItemAtPath:tempRoot error:nil];
+        }
+    }
 
 #pragma mark - Backups & Restore
 
@@ -536,34 +619,55 @@ typedef NS_ENUM(NSInteger, HDTendiesErrorCode) {
 
 #pragma mark - Respring
 
-- (void)respringWithCompletion:(nullable HDTendiesApplyCompletion)completion {
-    dispatch_async(self.workQueue, ^{
-        [self emitLevel:@"INFO" format:@"[Tendies] Запуск каскада респринга"];
+- (BOOL)triggerRespringViaFrontBoard {
+    Class fbsClass = NSClassFromString(@"FBSSystemService");
+    SEL sharedSel = NSSelectorFromString(@"sharedService");
+    if (!fbsClass || ![fbsClass respondsToSelector:sharedSel]) {
+        return NO;
+    }
+    id service = ((id (*)(id, SEL))objc_msgSend)(fbsClass, sharedSel);
+    if (!service) {
+        return NO;
+    }
+    SEL rebootSel = NSSelectorFromString(@"reboot");
+    if ([service respondsToSelector:rebootSel]) {
+        ((void (*)(id, SEL))objc_msgSend)(service, rebootSel);
+        [self emitLevel:@"INFO" format:@"[Tendies][Respring] FBSSystemService reboot отправлен"];
+        return YES;
+    }
+    return NO;
+}
 
-        void *fbsHandle = dlopen("/System/Library/PrivateFrameworks/FrontBoardServices.framework/FrontBoardServices", RTLD_LAZY);
-        if (fbsHandle) {
-            Class fbsClass = NSClassFromString(@"FBSSystemService");
-            id service = [fbsClass respondsToSelector:@selector(sharedService)]
-                ? [fbsClass performSelector:@selector(sharedService)] : nil;
-            SEL rebootSel = NSSelectorFromString(@"reboot");
-            if (service && [service respondsToSelector:rebootSel]) {
-                [self emitLevel:@"WARN" format:@"[Tendies] FBSSystemService.reboot доступен, но не вызывается без явного шима"];
-            }
-            dlclose(fbsHandle);
-        }
+- (BOOL)triggerRespringViaSpringBoardServices {
+    void *handle = dlopen("/System/Library/PrivateFrameworks/SpringBoardServices.framework/SpringBoardServices", RTLD_LAZY);
+    if (!handle) {
+        return NO;
+    }
 
-        void *sbsHandle = dlopen("/System/Library/PrivateFrameworks/SpringBoardServices.framework/SpringBoardServices", RTLD_LAZY);
-        if (sbsHandle) {
-            typedef void (*SBSRestartFn)(void);
-            SBSRestartFn fn = (SBSRestartFn)dlsym(sbsHandle, "SBSSpringBoardServerPort");
-            [self emitLevel:@"INFO" format:@"[Tendies] SBS port symbol=%p", fn];
-            dlclose(sbsHandle);
-        }
+    typedef void (*SBSRestartRenderServerFn)(void);
+    SBSRestartRenderServerFn restartFn = (SBSRestartRenderServerFn)dlsym(handle, "SBSRestartRenderServer");
+    if (restartFn) {
+        restartFn();
+        [self emitLevel:@"INFO" format:@"[Tendies][Respring] SBSRestartRenderServer вызван"];
+        return YES;
+    }
+    return NO;
+}
 
-        NSString *msg = @"Прямой респринг заблокирован песочницей. Подключите шим респринга (launchd/xpc/tweak) или перезапустите SpringBoard вручную.";
-        [self emitLevel:@"WARN" format:@"[Tendies] %@", msg];
-        [self finishOnMain:completion success:NO message:msg];
-    });
+- (BOOL)performRespringWithError:(NSError * _Nullable * _Nullable)outError {
+    if ([self triggerRespringViaFrontBoard]) {
+        return YES;
+    }
+    if ([self triggerRespringViaSpringBoardServices]) {
+        return YES;
+    }
+    [self emitLevel:@"WARN" format:@"[Tendies][Respring] XPC/SpringBoardServices недоступны из текущей песочницы"];
+    if (outError) {
+        *outError = [NSError errorWithDomain:@"HDTendiesErrorDomain"
+                                       code:403
+                                   userInfo:@{NSLocalizedDescriptionKey: @"Респринг заблокирован песочницей; выполните перезапуск вручную"}];
+    }
+    return NO;
 }
 
 #pragma mark - Logging & Helpers
